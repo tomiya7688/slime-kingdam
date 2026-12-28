@@ -1,0 +1,608 @@
+extends Control
+## 『スライムの王国』メインUI統合（キーボード / マウス / マップ直接タップ / Android対応）
+
+var state: GameState
+var dungeon: DungeonManager
+var engine: TurnEngine
+var renderer: MapRenderer
+var map_holder: Control
+var status_label: Label
+var bag_label: Label
+var log_label: RichTextLabel
+var speed_opt: OptionButton
+var tactic_opt: OptionButton
+var slot_btn: Button
+var throw_qty_btn: Button
+var throw_btn: Button
+var throw_mode: bool = false
+var selected_slot: int = 0
+var throw_all_stack: bool = false
+var army_panel: ArmyPanel
+var minigame_panel: WorkMinigamePanel
+var modal_overlay: PanelContainer
+var modal_vbox: VBoxContainer
+var game_over_dialog: AcceptDialog
+var logs: Array = []
+
+func _ready() -> void:
+	_setup_japanese_font()
+	state = GameState.new()
+	if FileAccess.file_exists(state.save_path):
+		state.load_from_disk()
+	dungeon = DungeonManager.new(state)
+	engine = TurnEngine.new(state, dungeon, 20261228)
+	_build_layout()
+	_add_log("スライムの王国へようこそ！王冠を被ったスライム王として国を育て、ダンジョンを探索しよう。")
+	_add_log("移動: 矢印/WASD/マップタップ | 枠選択: 1-3 | 拾う: G | 投擲: T | 使う: U | 施設/階段: E | 演出スキップ: Tab")
+	_refresh_hud()
+
+func _setup_japanese_font() -> void:
+	var sf := SystemFont.new()
+	sf.font_names = PackedStringArray(["Noto Sans CJK JP", "Noto Sans JP", "Yu Gothic", "Meiryo", "Sans"])
+	var t := Theme.new()
+	t.default_font = sf
+	t.default_font_size = 13
+	theme = t
+
+func _build_layout() -> void:
+	var bg := ColorRect.new()
+	bg.color = Color(0.05, 0.07, 0.11)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(bg)
+
+	var main_vbox := VBoxContainer.new()
+	main_vbox.set_anchors_preset(Control.PRESET_FULL_RECT)
+	main_vbox.add_theme_constant_override("separation", 4)
+	add_child(main_vbox)
+
+	# 上部ステータス・速度・戦術バー
+	var top_panel := PanelContainer.new()
+	var top_hbox := HBoxContainer.new()
+	top_hbox.add_theme_constant_override("separation", 8)
+	status_label = Label.new()
+	status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_hbox.add_child(status_label)
+
+	tactic_opt = OptionButton.new()
+	var tactics := [["戦術:バランス", "BALANCE"], ["戦術:積極", "AGGRESSIVE"], ["戦術:護衛", "GUARD"], ["戦術:整列", "ALIGN"]]
+	for i in range(tactics.size()):
+		tactic_opt.add_item(tactics[i][0], i)
+		tactic_opt.set_item_metadata(i, tactics[i][1])
+	tactic_opt.item_selected.connect(func(idx):
+		state.group_tactic = String(tactic_opt.get_item_metadata(idx))
+		_add_log("集団戦術を変更: %s" % tactic_opt.get_item_text(idx))
+	)
+	top_hbox.add_child(tactic_opt)
+
+	speed_opt = OptionButton.new()
+	speed_opt.add_item("通常", 0)
+	speed_opt.set_item_metadata(0, "NORMAL")
+	speed_opt.add_item("早送り(5x)", 1)
+	speed_opt.set_item_metadata(1, "FAST")
+	speed_opt.add_item("スキップ", 2)
+	speed_opt.set_item_metadata(2, "SKIP")
+	speed_opt.item_selected.connect(func(idx):
+		renderer.playback_speed = String(speed_opt.get_item_metadata(idx))
+		if renderer.playback_speed == "SKIP":
+			renderer.skip_pending_events()
+	)
+	top_hbox.add_child(speed_opt)
+
+	var skip_now_btn := Button.new()
+	skip_now_btn.text = "演出スキップ"
+	skip_now_btn.pressed.connect(func(): renderer.skip_pending_events())
+	top_hbox.add_child(skip_now_btn)
+
+	var auto_stop_chk := CheckButton.new()
+	auto_stop_chk.text = "危険停止"
+	auto_stop_chk.button_pressed = true
+	auto_stop_chk.toggled.connect(func(v): renderer.auto_pause_on_danger = v)
+	top_hbox.add_child(auto_stop_chk)
+
+	top_panel.add_child(top_hbox)
+	main_vbox.add_child(top_panel)
+
+	# 中央エリア（マップ＋右側操作HUD）
+	var center_hbox := HBoxContainer.new()
+	center_hbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	center_hbox.add_theme_constant_override("separation", 6)
+	main_vbox.add_child(center_hbox)
+
+	map_holder = Control.new()
+	map_holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	map_holder.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	map_holder.clip_contents = true
+	map_holder.gui_input.connect(_on_map_gui_input)
+	renderer = MapRenderer.new(state, dungeon)
+	renderer.danger_auto_paused.connect(func(msg):
+		speed_opt.select(0)
+		_add_log("【自動停止】" + msg)
+	)
+	map_holder.add_child(renderer)
+	map_holder.resized.connect(func():
+		renderer.view_size = map_holder.size
+		renderer.queue_redraw()
+	)
+	center_hbox.add_child(map_holder)
+
+	# 右側サイドパネル
+	var side_panel := PanelContainer.new()
+	side_panel.custom_minimum_size = Vector2(320, 0)
+	var side_vbox := VBoxContainer.new()
+	side_vbox.add_theme_constant_override("separation", 5)
+	side_panel.add_child(side_vbox)
+	center_hbox.add_child(side_panel)
+
+	bag_label = Label.new()
+	bag_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	side_vbox.add_child(bag_label)
+
+	var slot_row := HBoxContainer.new()
+	slot_btn = Button.new()
+	slot_btn.text = "選択枠:1"
+	slot_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slot_btn.pressed.connect(func():
+		selected_slot = (selected_slot + 1) % maxi(1, state.king.max_slots)
+		_refresh_hud()
+	)
+	slot_row.add_child(slot_btn)
+	throw_qty_btn = Button.new()
+	throw_qty_btn.text = "投擲:1個"
+	throw_qty_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	throw_qty_btn.pressed.connect(func():
+		throw_all_stack = not throw_all_stack
+		throw_qty_btn.text = "投擲:まとめ" if throw_all_stack else "投擲:1個"
+	)
+	slot_row.add_child(throw_qty_btn)
+	side_vbox.add_child(slot_row)
+
+	# Androidタッチ＆マウス用 方向パッド
+	var pad := GridContainer.new()
+	pad.columns = 3
+	pad.add_theme_constant_override("h_separation", 4)
+	pad.add_theme_constant_override("v_separation", 4)
+	var pad_defs: Array = [
+		["↖", Vector2i(-1, -1)], ["↑", Vector2i(0, -1)], ["↗", Vector2i(1, -1)],
+		["←", Vector2i(-1, 0)], ["・", Vector2i(0, 0)], ["→", Vector2i(1, 0)],
+		["↙", Vector2i(-1, 1)], ["↓", Vector2i(0, 1)], ["↘", Vector2i(1, 1)],
+	]
+	for pd in pad_defs:
+		var btn := Button.new()
+		btn.text = String(pd[0])
+		btn.custom_minimum_size = Vector2(56, 34)
+		var dv: Vector2i = pd[1]
+		btn.pressed.connect(func(): _on_dir_input(dv))
+		pad.add_child(btn)
+	side_vbox.add_child(pad)
+
+	# アクションボタン
+	var act_grid := GridContainer.new()
+	act_grid.columns = 2
+	act_grid.add_theme_constant_override("h_separation", 4)
+	act_grid.add_theme_constant_override("v_separation", 4)
+	var b_skill := Button.new()
+	b_skill.text = "技 (F)"
+	b_skill.pressed.connect(func(): _do_action({"type": "skill"}))
+	act_grid.add_child(b_skill)
+	var b_pick := Button.new()
+	b_pick.text = "拾う (G)"
+	b_pick.pressed.connect(func(): _do_action({"type": "pickup"}))
+	act_grid.add_child(b_pick)
+	throw_btn = Button.new()
+	throw_btn.text = "投げる (T)"
+	throw_btn.pressed.connect(func():
+		throw_mode = not throw_mode
+		throw_btn.text = "投擲方向選択中" if throw_mode else "投げる (T)"
+	)
+	act_grid.add_child(throw_btn)
+	var b_use := Button.new()
+	b_use.text = "使う (U)"
+	b_use.pressed.connect(func(): _do_action({"type": "use_item", "slot": selected_slot}))
+	act_grid.add_child(b_use)
+	var b_drop := Button.new()
+	b_drop.text = "置く (X)"
+	b_drop.pressed.connect(func(): _do_action({"type": "drop", "slot": selected_slot}))
+	act_grid.add_child(b_drop)
+	var b_stairs := Button.new()
+	b_stairs.text = "調べる/階段 (E)"
+	b_stairs.pressed.connect(func(): _on_interact_or_stairs())
+	act_grid.add_child(b_stairs)
+	side_vbox.add_child(act_grid)
+
+	# システム・王国メニュー
+	var menu_grid := GridContainer.new()
+	menu_grid.columns = 2
+	menu_grid.add_theme_constant_override("h_separation", 4)
+	menu_grid.add_theme_constant_override("v_separation", 4)
+	var b_army := Button.new()
+	b_army.text = "軍団・隊列編成"
+	b_army.pressed.connect(func(): army_panel.open_panel())
+	menu_grid.add_child(b_army)
+	var b_dungeon := Button.new()
+	b_dungeon.text = "ダンジョン出発"
+	b_dungeon.pressed.connect(func(): _open_dungeon_menu())
+	menu_grid.add_child(b_dungeon)
+	var b_work := Button.new()
+	b_work.text = "施設・仕事"
+	b_work.pressed.connect(func(): _open_work_menu())
+	menu_grid.add_child(b_work)
+	var b_quest := Button.new()
+	b_quest.text = "クエスト・商店"
+	b_quest.pressed.connect(func(): _open_quest_shop_menu())
+	menu_grid.add_child(b_quest)
+	var b_save := Button.new()
+	b_save.text = "セーブ"
+	b_save.pressed.connect(func():
+		if state.save_to_disk():
+			_add_log("セーブしました。")
+	)
+	menu_grid.add_child(b_save)
+	var b_ret := Button.new()
+	b_ret.text = "図鑑・倉庫"
+	b_ret.pressed.connect(func(): _open_storage_menu())
+	menu_grid.add_child(b_ret)
+	side_vbox.add_child(menu_grid)
+
+	log_label = RichTextLabel.new()
+	log_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	log_label.scroll_following = true
+	side_vbox.add_child(log_label)
+
+	# 軍団パネル・ミニゲーム・モーダル
+	army_panel = ArmyPanel.new(state, dungeon)
+	army_panel.set_anchors_preset(Control.PRESET_CENTER)
+	army_panel.offset_left = -480
+	army_panel.offset_top = -300
+	army_panel.formation_changed.connect(func(msg):
+		_add_log(msg)
+		_refresh_hud()
+	)
+	add_child(army_panel)
+
+	minigame_panel = WorkMinigamePanel.new(state)
+	minigame_panel.set_anchors_preset(Control.PRESET_CENTER)
+	minigame_panel.offset_left = -250
+	minigame_panel.offset_top = -180
+	minigame_panel.finished.connect(func(msg):
+		_add_log(msg)
+		_refresh_hud()
+	)
+	add_child(minigame_panel)
+
+	modal_overlay = PanelContainer.new()
+	modal_overlay.visible = false
+	modal_overlay.custom_minimum_size = Vector2(580, 440)
+	modal_overlay.set_anchors_preset(Control.PRESET_CENTER)
+	modal_overlay.offset_left = -290
+	modal_overlay.offset_top = -220
+	var mstyle := StyleBoxFlat.new()
+	mstyle.bg_color = Color(0.10, 0.12, 0.18, 0.97)
+	mstyle.border_color = Color(0.85, 0.72, 0.35)
+	mstyle.set_border_width_all(2)
+	mstyle.set_corner_radius_all(8)
+	mstyle.set_content_margin_all(12)
+	modal_overlay.add_theme_stylebox_override("panel", mstyle)
+	var scroll := ScrollContainer.new()
+	modal_vbox = VBoxContainer.new()
+	modal_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	modal_vbox.add_theme_constant_override("separation", 6)
+	scroll.add_child(modal_vbox)
+	modal_overlay.add_child(scroll)
+	add_child(modal_overlay)
+
+	game_over_dialog = AcceptDialog.new()
+	game_over_dialog.title = "スライム王が倒れた……"
+	game_over_dialog.dialog_text = "前回のセーブ状態からやり直します。"
+	game_over_dialog.ok_button_text = "前回セーブから再開"
+	game_over_dialog.confirmed.connect(func():
+		state.reload_last_save()
+		dungeon.enter_kingdom()
+		engine.sync_rng_from_state()
+		_add_log("前回のセーブからやり直しました。")
+		_refresh_hud()
+	)
+	add_child(game_over_dialog)
+
+func _on_map_gui_input(event: InputEvent) -> void:
+	if army_panel.visible or minigame_panel.visible or modal_overlay.visible:
+		return
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		var clicked_tile := renderer.get_tile_at_screen_pos(event.position)
+		var diff: Vector2i = clicked_tile - state.king.pos
+		if diff == Vector2i.ZERO:
+			_on_interact_or_stairs()
+			return
+		var dir := Vector2i(clampi(diff.x, -1, 1), clampi(diff.y, -1, 1))
+		_on_dir_input(dir)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if army_panel.visible or minigame_panel.visible or modal_overlay.visible:
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_UP, KEY_W: _on_dir_input(Vector2i(0, -1))
+			KEY_DOWN, KEY_S: _on_dir_input(Vector2i(0, 1))
+			KEY_LEFT, KEY_A: _on_dir_input(Vector2i(-1, 0))
+			KEY_RIGHT, KEY_D: _on_dir_input(Vector2i(1, 0))
+			KEY_PERIOD, KEY_SPACE: _do_action({"type": "wait"})
+			KEY_F: _do_action({"type": "skill"})
+			KEY_G: _do_action({"type": "pickup"})
+			KEY_T:
+				throw_mode = not throw_mode
+				throw_btn.text = "投擲方向選択中" if throw_mode else "投げる (T)"
+			KEY_U: _do_action({"type": "use_item", "slot": selected_slot})
+			KEY_X: _do_action({"type": "drop", "slot": selected_slot})
+			KEY_E, KEY_ENTER: _on_interact_or_stairs()
+			KEY_TAB: renderer.skip_pending_events()
+			KEY_1:
+				selected_slot = 0
+				_refresh_hud()
+			KEY_2:
+				if state.king.max_slots >= 2:
+					selected_slot = 1
+					_refresh_hud()
+			KEY_3:
+				if state.king.max_slots >= 3:
+					selected_slot = 2
+					_refresh_hud()
+
+func _on_interact_or_stairs() -> void:
+	if dungeon.is_in_kingdom():
+		var f := dungeon.current_floor
+		var kp: Vector2i = state.king.pos
+		if f.get_tile(kp) == 4:
+			_open_dungeon_menu()
+			return
+		if f.facility_tiles.has(kp):
+			_open_facility_detail(String(f.facility_tiles[kp]))
+			return
+		if f.landmark_tiles.has(kp):
+			match String(f.landmark_tiles[kp]):
+				"throne":
+					state.apply_home_rest_bonuses(true)
+					state.save_to_disk()
+					_add_log("王座で休憩し全員全回復＆セーブしました。")
+					_refresh_hud()
+					return
+				"board":
+					_open_quest_shop_menu()
+					return
+				"storage":
+					_open_storage_menu()
+					return
+				"plaza":
+					army_panel.open_panel()
+					return
+		_do_action({"type": "wait"})
+		return
+	_do_action({"type": "stairs"})
+
+func _on_dir_input(dir: Vector2i) -> void:
+	if throw_mode:
+		throw_mode = false
+		throw_btn.text = "投げる (T)"
+		if dir != Vector2i.ZERO:
+			var qty: int = -1 if throw_all_stack else 1
+			_do_action({"type": "throw", "dir": dir, "slot": selected_slot, "count": qty})
+		return
+	if dir == Vector2i.ZERO:
+		_do_action({"type": "wait"})
+	else:
+		_do_action({"type": "move", "dir": dir})
+
+func _do_action(action: Dictionary) -> void:
+	renderer.begin_turn_snapshot()
+	var res: Dictionary = engine.step_action(action)
+	for msg in res.get("logs", []):
+		_add_log(String(msg))
+	if bool(res.get("ok", false)):
+		renderer.queue_events(res.get("events", []))
+	else:
+		renderer.skip_pending_events()
+	_refresh_hud()
+	if bool(res.get("king_dead", false)):
+		game_over_dialog.popup_centered()
+
+func _refresh_hud() -> void:
+	if selected_slot >= state.king.max_slots:
+		selected_slot = maxi(0, state.king.max_slots - 1)
+	var d := dungeon.get_current_dungeon()
+	var loc: String = "スライムの王国" if dungeon.is_in_kingdom() else "%s %dF" % [d["name"], dungeon.current_floor_num]
+	var eff := state.get_effective_party().size()
+	status_label.text = "[%s] 王様Lv%d HP%d/%d G:%d | 同行:%d(未:%d) | T:%d" % [
+		loc, state.king.level, state.king.hp, state.king.max_hp,
+		state.gold, eff, dungeon.unemerged_queue.size(), state.turn_count,
+	]
+	slot_btn.text = "選択枠:%d/%d" % [selected_slot + 1, state.king.max_slots]
+	var bag_lines: Array = ["王様の頭上枠 (%d/%d):" % [state.king.inventory.size(), state.king.max_slots]]
+	for i in range(state.king.inventory.size()):
+		var slot: Dictionary = state.king.inventory[i]
+		var mark: String = "▶" if i == selected_slot else "・"
+		bag_lines.append("%s[%d] %s x%d" % [mark, i + 1, GameCatalog.get_item_name(String(slot["item_id"])), int(slot["count"])])
+	if state.king.inventory.is_empty():
+		bag_lines.append("（なし）")
+	bag_label.text = "\n".join(bag_lines)
+	# 戦術表示同期
+	for i in range(tactic_opt.item_count):
+		if String(tactic_opt.get_item_metadata(i)) == state.group_tactic:
+			tactic_opt.select(i)
+			break
+	renderer.view_size = map_holder.size if map_holder.size.x > 0 else Vector2(900, 560)
+	renderer.queue_redraw()
+
+func _add_log(msg: String) -> void:
+	logs.append(msg)
+	if logs.size() > 80:
+		logs.pop_front()
+	if log_label != null:
+		log_label.text = "\n".join(logs)
+
+func _prepare_modal(title_text: String) -> void:
+	for c in modal_vbox.get_children():
+		c.queue_free()
+	var h := HBoxContainer.new()
+	var t := Label.new()
+	t.text = title_text
+	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	t.add_theme_font_size_override("font_size", 16)
+	h.add_child(t)
+	var close_btn := Button.new()
+	close_btn.text = "閉じる"
+	close_btn.pressed.connect(func(): modal_overlay.visible = false)
+	h.add_child(close_btn)
+	modal_vbox.add_child(h)
+	modal_overlay.visible = true
+
+func _open_dungeon_menu() -> void:
+	_prepare_modal("ダンジョン出発（全30ダンジョン＋無限 dimentia）")
+	if not dungeon.is_in_kingdom():
+		var lbl := Label.new()
+		lbl.text = "現在は冒険中です。階段または帰還の結晶で王国へ戻ってください。"
+		modal_vbox.add_child(lbl)
+		return
+	for d in GameCatalog.get_dungeons():
+		var did: String = String(d["id"])
+		var btn := Button.new()
+		var fl_s: String = "無限(敵Lv=階層÷2 / 最深%dF)" % state.deepest_dimentia_floor if bool(d["is_infinite"]) else "%dF" % int(d["floors"])
+		btn.text = "[%s/%s] %s (%s)" % [d["group"], "固定" if String(d["mode"]) == "FIXED" else "ランダム", d["name"], fl_s]
+		btn.pressed.connect(func():
+			modal_overlay.visible = false
+			dungeon.enter_dungeon(did)
+			_add_log("%sへ出発した！（同行スライムは1マスごとに順次出現）" % d["name"])
+			_refresh_hud()
+		)
+		modal_vbox.add_child(btn)
+
+func _open_work_menu() -> void:
+	_prepare_modal("王国の施設・増築・労働ミニゲーム")
+	if not dungeon.is_in_kingdom():
+		var lbl := Label.new()
+		lbl.text = "施設の利用・増築は王国で行えます。"
+		modal_vbox.add_child(lbl)
+		return
+	for fid in GameCatalog.FACILITIES.keys():
+		var fmeta: Dictionary = GameCatalog.FACILITIES[fid]
+		var flv: int = state.get_facility_level(fid)
+		var btn := Button.new()
+		btn.text = "%s (Lv%d) — %s" % [fmeta["name"], flv, fmeta.get("desc", "")]
+		var target_fid: String = String(fid)
+		btn.pressed.connect(func(): _open_facility_detail(target_fid))
+		modal_vbox.add_child(btn)
+
+func _open_facility_detail(fid: String) -> void:
+	var fmeta: Dictionary = GameCatalog.FACILITIES[fid]
+	var flv: int = state.get_facility_level(fid)
+	_prepare_modal("%s (Lv%d)" % [fmeta["name"], flv])
+	var desc := Label.new()
+	desc.text = String(fmeta.get("desc", ""))
+	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	modal_vbox.add_child(desc)
+
+	if fmeta.has("minigame"):
+		var m_btn := Button.new()
+		m_btn.text = "王様が働く（ミニゲーム開始）"
+		var mode := String(fmeta["minigame"])
+		m_btn.pressed.connect(func():
+			modal_overlay.visible = false
+			minigame_panel.open_mode(mode)
+		)
+		modal_vbox.add_child(m_btn)
+	if fid == "shop":
+		var sh_btn := Button.new()
+		sh_btn.text = "商店・クエストを開く"
+		sh_btn.pressed.connect(func(): _open_quest_shop_menu())
+		modal_vbox.add_child(sh_btn)
+
+	var cost := state.get_facility_upgrade_cost(fid)
+	if cost.is_empty():
+		var max_lbl := Label.new()
+		max_lbl.text = "最大レベルです。"
+		modal_vbox.add_child(max_lbl)
+	else:
+		var parts: Array = ["%dG" % int(cost["gold"])]
+		var ic: Dictionary = cost["items"]
+		for k in ic.keys():
+			parts.append("%s %d/%d" % [GameCatalog.get_item_name(String(k)), state.get_storage_count(String(k)), int(ic[k])])
+		var up_btn := Button.new()
+		up_btn.text = "Lv%dへ増築する（必要: %s）" % [int(cost["next_level"]), " / ".join(parts)]
+		up_btn.pressed.connect(func():
+			var r := state.upgrade_facility(fid)
+			_add_log(String(r["msg"]))
+			_refresh_hud()
+			_open_facility_detail(fid)
+		)
+		modal_vbox.add_child(up_btn)
+
+	var back_btn := Button.new()
+	back_btn.text = "施設一覧へ戻る"
+	back_btn.pressed.connect(func(): _open_work_menu())
+	modal_vbox.add_child(back_btn)
+
+func _open_quest_shop_menu() -> void:
+	_prepare_modal("素材収集クエスト ＆ 商店（全%dクエスト）" % GameCatalog.QUESTS.size())
+	var ql := Label.new()
+	ql.text = "■ クエスト"
+	modal_vbox.add_child(ql)
+	for q in GameCatalog.QUESTS:
+		var done: bool = bool(state.completed_quests.get(String(q["id"]), false)) and not bool(q["repeatable"])
+		var btn := Button.new()
+		btn.text = "%s%s — %s" % ["[済] " if done else "", q["title"], q["desc"]]
+		btn.disabled = done or not dungeon.is_in_kingdom()
+		var qid: String = String(q["id"])
+		btn.pressed.connect(func():
+			var r := state.complete_quest(qid)
+			_add_log(String(r["msg"]))
+			_refresh_hud()
+			_open_quest_shop_menu()
+		)
+		modal_vbox.add_child(btn)
+
+	var sl := Label.new()
+	sl.text = "■ 商店（所持G: %d）" % state.gold
+	modal_vbox.add_child(sl)
+	for iid in GameCatalog.SHOP_ITEMS:
+		var meta: Dictionary = GameCatalog.ITEMS[iid]
+		var sbtn := Button.new()
+		sbtn.text = "購入: %s (%dG) — %s" % [meta["name"], int(meta["price"]), meta["desc"]]
+		sbtn.disabled = not dungeon.is_in_kingdom()
+		var item_id: String = String(iid)
+		sbtn.pressed.connect(func():
+			var r := state.buy_shop_item(item_id, 1)
+			_add_log(String(r["msg"]))
+			_refresh_hud()
+			_open_quest_shop_menu()
+		)
+		modal_vbox.add_child(sbtn)
+
+func _open_storage_menu() -> void:
+	_prepare_modal("倉庫・既知素材図鑑（帰還で既知登録）")
+	if dungeon.is_in_kingdom() and not state.king.inventory.is_empty():
+		var dep_btn := Button.new()
+		dep_btn.text = "王様の頭上アイテムをすべて倉庫へ預ける"
+		dep_btn.pressed.connect(func():
+			var reg := state.deposit_carried_items_on_return()
+			_add_log("倉庫へ預けました。" + ("" if reg.is_empty() else " 既知登録あり！"))
+			_refresh_hud()
+			_open_storage_menu()
+		)
+		modal_vbox.add_child(dep_btn)
+	for iid in GameCatalog.ITEMS.keys():
+		var meta: Dictionary = GameCatalog.ITEMS[iid]
+		var cnt: int = state.get_storage_count(iid)
+		var known_s: String = "既知(自動拾得OK)" if state.is_item_known(iid) else "未知(手動/投擲のみ)"
+		var lbl := Label.new()
+		lbl.text = "%s [%s] 在庫:%d 上限:%d — %s" % [meta["name"], known_s, cnt, int(meta["max_stack"]), meta["desc"]]
+		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		modal_vbox.add_child(lbl)
+		if dungeon.is_in_kingdom() and cnt > 0 and state.king.can_accept_item(iid, 1):
+			var take_btn := Button.new()
+			take_btn.text = "%sを1個持ち出す" % meta["name"]
+			var item_id: String = String(iid)
+			take_btn.pressed.connect(func():
+				if state.take_item_from_storage(item_id, 1):
+					state.king.add_item(item_id, 1)
+					_add_log("%sを王様の頭上に乗せた" % meta["name"])
+					_refresh_hud()
+					_open_storage_menu()
+			)
+			modal_vbox.add_child(take_btn)

@@ -1,0 +1,6 @@
+.godot/
+builds/
+*.import
+.DS_Store
+*.tmp
+save_data*.json

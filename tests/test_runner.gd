@@ -1,0 +1,526 @@
+extends SceneTree
+## 全確定仕様の自動検証ランナー（headless実行: godot --headless -s res://tests/test_runner.gd）
+
+var passed: int = 0
+var failed: int = 0
+
+func _init() -> void:
+	print("=== スライムの王国 自動テスト開始 ===")
+	_test_work_priority_and_home()
+	_test_sequential_emergence_and_overcrowd()
+	_test_death_unique_save_reload_and_skills()
+	_test_playback_speed_determinism()
+	_test_limited_sources_quests_and_synthesis()
+	_test_inventory_stack_unknown_and_return_registration()
+	_test_stairs_state_persistence_and_fixed_respawns()
+	_test_dimentia_lv99_and_recruitment()
+	_test_army_1050_query_bulk_and_autonomous_alignment()
+	_test_empty_tile_passing_without_swap()
+	_test_facility_upgrades_house_barrack_and_elixir()
+	_test_king_multislot_and_stack_throw()
+	_test_party_presets_and_work_priority()
+	print("=== 結果: PASS=%d / FAIL=%d ===" % [passed, failed])
+	quit(0 if failed == 0 else 1)
+
+func _check(cond: bool, name: String, detail: String = "") -> void:
+	if cond:
+		passed += 1
+		print("[PASS] %s" % name)
+	else:
+		failed += 1
+		print("[FAIL] %s %s" % [name, detail])
+
+func _make_rect_floor(dungeon_id: String, floor_num: int, w: int, h: int) -> GameModels.FloorData:
+	var f := GameModels.FloorData.new()
+	f.dungeon_id = dungeon_id
+	f.floor_num = floor_num
+	f.width = w
+	f.height = h
+	f.tiles.resize(w * h)
+	f.tiles.fill(0)
+	for x in range(w):
+		f.set_tile(Vector2i(x, 0), 1)
+		f.set_tile(Vector2i(x, h - 1), 1)
+	for y in range(h):
+		f.set_tile(Vector2i(0, y), 1)
+		f.set_tile(Vector2i(w - 1, y), 1)
+	f.up_stairs = Vector2i(1, 1)
+	f.set_tile(f.up_stairs, 3)
+	f.down_stairs = Vector2i(w - 2, h - 2)
+	f.set_tile(f.down_stairs, 2)
+	return f
+
+func _test_work_priority_and_home() -> void:
+	var st := GameState.new()
+	var u: GameModels.SlimeUnit = st.slimes[0]
+	u.in_party = true
+	st.assign_home(u.uid, "house")
+	_check(u.can_accompany(), "§3 民家居住は同行を阻害しない")
+	st.assign_work(u.uid, "farm")
+	_check(not u.can_accompany(), "§3 仕事配置は同行より優先される")
+	_check(not st.get_effective_party().has(u), "§3 配置済み個体は有効同行から除外される")
+	st.assign_work(u.uid, "")
+	_check(u.can_accompany(), "§3 仕事解除後は再び同行可能")
+
+func _test_sequential_emergence_and_overcrowd() -> void:
+	var st := GameState.new()
+	var dm := DungeonManager.new(st)
+	var eng := TurnEngine.new(st, dm, 1001)
+	var f := _make_rect_floor("test_emerge", 1, 10, 8)
+	dm.set_custom_floor_for_test(f, Vector2i(2, 2))
+	var eff_n: int = st.get_effective_party().size()
+	var emerged0: int = 0
+	for u in st.get_effective_party():
+		if u.emerged:
+			emerged0 += 1
+	_check(emerged0 == 0 and dm.unemerged_queue.size() == eff_n, "§4 入場直後は王様のみ出現し全員が順次出現待ち")
+	eng.step_action({"type": "move", "dir": Vector2i(1, 0)})
+	var emerged1: int = 0
+	for u in st.get_effective_party():
+		if u.emerged:
+			emerged1 += 1
+	_check(emerged1 == 1 and dm.unemerged_queue.size() == eff_n - 1, "§4 王様1マス移動ごとに1体出現する")
+	eng.step_action({"type": "move", "dir": Vector2i(1, 0)})
+	var emerged2: int = 0
+	for u in st.get_effective_party():
+		if u.emerged:
+			emerged2 += 1
+	_check(emerged2 == 2, "§4 2マス移動後に2体目が出現する")
+
+	# 極端な過密（通行可能マスが2マスしか無いマップに4体同行）で重複許容を確認
+	var tiny := _make_rect_floor("tiny", 1, 4, 3) # 内部床: (1,1), (2,1) の2マスのみ
+	dm.set_custom_floor_for_test(tiny, Vector2i(1, 1))
+	eng.step_action({"type": "move", "dir": Vector2i(1, 0)})
+	eng.step_action({"type": "move", "dir": Vector2i(-1, 0)})
+	eng.step_action({"type": "move", "dir": Vector2i(1, 0)})
+	var emerged_tiny: int = 0
+	for u in st.get_effective_party():
+		if u.emerged:
+			emerged_tiny += 1
+	_check(emerged_tiny == 3, "§4 過密時は空きマス枯渇後に同一マス重複を許容して全員出現")
+
+func _test_death_unique_save_reload_and_skills() -> void:
+	var st := GameState.new()
+	# 色×種族別の技差異確認（§6）
+	var sk_red := GameCatalog.get_skills_for("warrior", "red", 5)
+	var sk_white := GameCatalog.get_skills_for("healer", "white", 5)
+	_check(sk_red[0]["id"] != sk_white[0]["id"], "§6 色と種族によって習得技が異なる")
+
+	# 有限上限（metal_slime max=3）
+	var m1 := st.recruit_slime("metal_slime", 1)
+	var m2 := st.recruit_slime("metal_slime", 1)
+	var m3 := st.recruit_slime("metal_slime", 1)
+	var m4 := st.recruit_slime("metal_slime", 1)
+	_check(m1 != null and m2 != null and m3 != null and m4 == null, "§6 有限種は上限(3体)を超えて加入不可")
+
+	# UNIQUE獲得前にセーブ
+	st.save_snapshot_in_memory()
+	var g1 := st.recruit_slime("golden_slime", 10, "ゴールド")
+	_check(g1 != null and not st.can_acquire_archetype("golden_slime"), "§6 UNIQUE個体は一度入手すると再入手不可")
+	# UNIQUE個体死亡後でも履歴は維持
+	g1.alive = false
+	st.party_order.erase(g1.uid)
+	_check(not st.can_acquire_archetype("golden_slime"), "§5 UNIQUE個体死亡後も再入手不可（永久ロスト）")
+	# 死亡前（入手前）セーブをロードすれば再入手可能
+	st.reload_last_save()
+	_check(st.can_acquire_archetype("golden_slime"), "§5 死亡前セーブのリロードでUNIQUE個体の再入手が可能")
+
+	# 王様死亡→前回セーブから再開
+	st.gold = 999
+	st.king.alive = false
+	st.reload_last_save()
+	_check(st.king.alive and st.gold == 120, "§5 王様死亡時は前回のセーブからやり直す")
+
+func _run_sim_with_speed(mode: String) -> Dictionary:
+	var st := GameState.new()
+	var dm := DungeonManager.new(st)
+	var eng := TurnEngine.new(st, dm, 98765)
+	dm.enter_dungeon("meadow", 54321, 1)
+	var r := MapRenderer.new(st, dm)
+	r.playback_speed = mode
+	var actions: Array = [
+		{"type": "move", "dir": Vector2i(1, 0)},
+		{"type": "move", "dir": Vector2i(0, 1)},
+		{"type": "wait"},
+		{"type": "skill"},
+		{"type": "move", "dir": Vector2i(-1, 0)},
+		{"type": "wait"},
+	]
+	for act in actions:
+		var res := eng.step_action(act)
+		r.queue_events(res.get("events", []))
+		r.skip_pending_events()
+	var snap: Dictionary = {
+		"king_pos": st.king.pos,
+		"king_hp": st.king.hp,
+		"king_exp": st.king.exp,
+		"gold": st.gold,
+		"rng": st.rng_state,
+		"allies": st.slimes.size(),
+		"ally_hp": st.slimes.map(func(u): return u.hp),
+		"ally_pos": st.slimes.map(func(u): return u.pos),
+	}
+	r.free()
+	return snap
+
+func _test_playback_speed_determinism() -> void:
+	var normal := _run_sim_with_speed("NORMAL")
+	var fast := _run_sim_with_speed("FAST")
+	var skip := _run_sim_with_speed("SKIP")
+	_check(normal == fast and fast == skip, "§10 通常/早送り/スキップで結果が完全一致", "%s vs %s" % [str(normal), str(skip)])
+
+func _test_limited_sources_quests_and_synthesis() -> void:
+	var st := GameState.new()
+	_check(not st.grant_item_to_storage("magic_crystal", 1, "GROUND"), "§14 特殊ドロップ限定素材は採取不可")
+	_check(not st.grant_item_to_storage("royal_crest", 1, "DROP"), "§14 クエスト限定素材はドロップ不可")
+	_check(not st.grant_item_to_storage("catalyst", 1, "GROUND"), "§14 購入限定素材は採取不可")
+	_check(not st.grant_item_to_storage("magic_alloy", 1, "SHOP"), "§14 合成限定素材は購入不可")
+	_check(st.grant_item_to_storage("magic_crystal", 1, "SPECIAL_DROP"), "§14 魔力結晶はSPECIAL_DROPでのみ入手可")
+	_check(st.grant_item_to_storage("iron_ore", 5, "PRODUCTION"), "§14 鉄鉱石はPRODUCTIONで入手可")
+	var buy_res := st.buy_shop_item("catalyst", 1)
+	_check(bool(buy_res["ok"]) and st.get_storage_count("catalyst") == 1, "§14 特殊触媒は商店で購入可能")
+	var craft_res := st.craft_recipe("synth_magic_alloy", false)
+	_check(bool(craft_res["ok"]) and st.get_storage_count("magic_alloy") == 1, "§14 魔力合金は合成でのみ生成可能")
+	# クエスト達成＆王様所持枠拡張（1→2→3 §16）
+	st.grant_item_to_storage("branch", 4, "GROUND")
+	st.grant_item_to_storage("stone", 3, "GROUND")
+	var qr := st.complete_quest("q_branch_stone")
+	_check(bool(qr["ok"]) and st.king.max_slots == 2 and st.get_storage_count("royal_crest") >= 2, "§13/§16 クエストで王家の紋章片獲得と王様所持枠拡張(2)")
+
+func _test_inventory_stack_unknown_and_return_registration() -> void:
+	var st := GameState.new()
+	var dm := DungeonManager.new(st)
+	var eng := TurnEngine.new(st, dm, 2026)
+	var f := _make_rect_floor("test_carry", 1, 10, 8)
+	dm.set_custom_floor_for_test(f, Vector2i(2, 3))
+	# 王様初期1枠・運搬1枠・非運搬0枠・スタック上限
+	var carrier: GameModels.SlimeUnit = st.slimes[1] # ハコビ (carrier)
+	var non_carrier: GameModels.SlimeUnit = st.slimes[0] # ミドリ (normal)
+	_check(st.king.max_slots == 1 and carrier.max_slots == 1 and non_carrier.max_slots == 0, "§16 王様1枠・運搬1枠・非運搬0枠")
+	_check(st.king.add_item("herb", 12) == 10, "§17 やくそうのスタック上限10を遵守")
+	st.king.pop_item(0, -1)
+
+	# 未知アイテム（iron_ore）を配置し、運搬スライムが自発拾得しないことを確認（§18）
+	_check(not st.is_item_known("iron_ore"), "§18 初期状態で鉄鉱石は未知")
+	f.add_ground_item(Vector2i(3, 3), "iron_ore", 1, "GROUND")
+	# 運搬スライムを (3,3) に強制出現させる（テスト用）
+	st.party_order = [carrier.uid, non_carrier.uid]
+	dm.unemerged_queue = [carrier.uid, non_carrier.uid]
+	carrier.pos = Vector2i(3, 3)
+	carrier.emerged = true
+	dm.rebuild_occ_grid()
+	eng.step_action({"type": "wait"})
+	_check(not carrier.has_items() and f.find_ground_item_idx(Vector2i(3, 3)) != -1, "§18 未知アイテムは運搬スライムが自発拾得しない")
+
+	# 王様が拾っただけでは未知のまま
+	st.king.pos = Vector2i(3, 3)
+	dm.rebuild_occ_grid()
+	eng.step_action({"type": "pickup"})
+	_check(st.king.has_items() and not st.is_item_known("iron_ore"), "§18 王様が拾っただけでは既知登録されない")
+
+	# 未知アイテムを運搬スライムへ投擲で受け渡す（それでも帰還前は未知）
+	carrier.pos = Vector2i(5, 3)
+	carrier.emerged = true
+	dm.rebuild_occ_grid()
+	eng.step_action({"type": "throw", "dir": Vector2i(1, 0), "slot": 0, "count": 1})
+	_check(carrier.has_items() and String(carrier.inventory[0]["item_id"]) == "iron_ore", "§16/§18 未知アイテムも運搬スライムへ投擲で受け渡せる")
+	_check(not st.is_item_known("iron_ore"), "§18 受け渡しただけではまだ既知にならない")
+
+	# 運搬スライムが所持したまま帰還 → 既知登録される！
+	var reg := dm.return_to_kingdom()
+	_check(st.is_item_known("iron_ore") and reg.has("iron_ore"), "§18 運搬スライム所持のまま帰還すると既知登録される")
+
+	# 次の冒険では既知になった鉄鉱石を運搬スライムが自動拾得する
+	var f2 := _make_rect_floor("test_carry_2", 1, 10, 8)
+	dm.set_custom_floor_for_test(f2, Vector2i(2, 3))
+	f2.add_ground_item(Vector2i(3, 3), "iron_ore", 2, "GROUND")
+	carrier.pos = Vector2i(3, 3)
+	carrier.emerged = true
+	dm.rebuild_occ_grid()
+	eng.step_action({"type": "wait"})
+	_check(carrier.has_items() and int(carrier.inventory[0]["count"]) == 2, "§18 既知登録後は運搬スライムが自動拾得する")
+
+	# 帰還前に失ったアイテム（未知のice_crystalを運搬役が所持中に死亡）は既知登録されない
+	carrier.inventory.clear()
+	carrier.add_item("ice_crystal", 1)
+	carrier.alive = false
+	dm.return_to_kingdom()
+	_check(not st.is_item_known("ice_crystal"), "§18 帰還前に失った未知アイテムは既知登録されない")
+
+func _test_stairs_state_persistence_and_fixed_respawns() -> void:
+	var st := GameState.new()
+	var dm := DungeonManager.new(st)
+	var eng := TurnEngine.new(st, dm, 3030)
+	dm.enter_dungeon("meadow", 12345, 1)
+	var f1 := dm.current_floor
+	var f1_up := f1.up_stairs
+	# 1Fに目印のアイテムを置く
+	f1.add_ground_item(f1_up, "big_log", 1, "GROUND")
+	# 1F敵を1体倒す
+	var killed_enemy: GameModels.SlimeUnit = f1.enemies[0]
+	killed_enemy.alive = false
+	# 2Fへ降りて、1Fへ戻る（冒険中は再生成しない §20）
+	var down_res := dm.change_floor(1)
+	_check(bool(down_res["ok"]) and dm.current_floor_num == 2, "§19 下り階段で2Fへ移動")
+	var up_res := dm.change_floor(-1)
+	_check(bool(up_res["ok"]) and dm.current_floor_num == 1, "§19 上り階段で1Fへ往復移動")
+	_check(dm.current_floor.find_ground_item_idx(f1_up) != -1 and not killed_enemy.alive, "§20 冒険中は訪問済み階層の敵生存・床置きアイテムを保持")
+	# 帰国後に再入場するとランダムダンジョンは再生成される
+	dm.return_to_kingdom()
+	dm.enter_dungeon("meadow", 99999, 1)
+	_check(dm.current_floor.enemies.size() > 0 and dm.current_floor != f1, "§20 帰国後のランダムダンジョン再入場時は再生成される")
+
+	# 固定ダンジョンの FIXED_ONCE と RESPAWN_ON_REENTRY の区別（§21）
+	dm.return_to_kingdom()
+	dm.enter_dungeon("ancient_shrine", 111, 1)
+	var fixed_once_uid: String = ""
+	var respawn_uid: String = ""
+	for e in dm.current_floor.enemies:
+		if e.respawn_mode == "FIXED_ONCE":
+			fixed_once_uid = e.spawn_uid
+			e.hp = 1
+			eng._handle_enemy_defeat(st.king, e)
+		elif e.respawn_mode == "RESPAWN_ON_REENTRY" and respawn_uid == "":
+			respawn_uid = e.spawn_uid
+			e.alive = false
+	dm.return_to_kingdom()
+	dm.enter_dungeon("ancient_shrine", 111, 1)
+	var has_fixed := false
+	var has_respawn := false
+	for e in dm.current_floor.enemies:
+		if e.spawn_uid == fixed_once_uid:
+			has_fixed = true
+		if e.spawn_uid == respawn_uid:
+			has_respawn = true
+	_check(not has_fixed and has_respawn, "§21 固定出現は復活せず、再出現型のみ帰国後再入場で復活する")
+
+	# 未出現キューの生存同行スライム全員が階段移動・帰還に追従する（§19）
+	var c_before: int = st.get_effective_party().size()
+	var back_res := dm.return_to_kingdom()
+	_check(st.get_effective_party().size() == c_before and typeof(back_res) == TYPE_ARRAY, "§19 未出現個体を含む生存同行全員が帰還する")
+
+func _test_dimentia_lv99_and_recruitment() -> void:
+	var st := GameState.new()
+	var dm := DungeonManager.new(st)
+	var eng := TurnEngine.new(st, dm, 777)
+	var dim := GameCatalog.get_dungeon_by_id("dimentia")
+	_check(GameCatalog.calc_enemy_level(dim, 100) == 50, "§23 dimentia 100Fの敵Lvは50")
+	_check(GameCatalog.calc_enemy_level(dim, 1000) == 500, "§23 dimentia 1000Fの敵Lvは500（Lv99上限非適用 §24）")
+	_check(GameCatalog.calc_enemy_level(dim, 1) == 1, "§23 dimentia 1Fの敵Lvは最低1")
+
+	# dimentiaでは階段帰還不可、帰還の結晶で帰還（§23）
+	dm.enter_dungeon("dimentia", 555, 1000)
+	var up_fail := dm.change_floor(-1)
+	_check(not bool(up_fail["ok"]), "§23 dimentiaは上り階段で帰還できない")
+	st.king.inventory.clear()
+	st.king.add_item("return_crystal", 1)
+	var ret_act := eng.step_action({"type": "use_item", "slot": 0})
+	_check(bool(ret_act["ok"]) and dm.is_in_kingdom(), "§23 帰還の結晶でdimentiaから王国へ帰還")
+
+	# スライム系Lv500撃破でLv99引き継ぎ＆最後尾加入（§24, §25）
+	st.king.add_exp(9999999)
+	_check(st.king.level == 99, "§24 王様もLv99上限が適用される")
+	dm.enter_dungeon("dimentia", 555, 1000)
+	var big_slime := GameModels.create_from_archetype(st.alloc_uid(), "green_slime", 500, "", true)
+	big_slime.recruit_rate = 1.0
+	big_slime.pos = Vector2i(st.king.pos.x + 1, st.king.pos.y)
+	dm.current_floor.enemies.append(big_slime)
+	var prev_last_uid: int = int(st.party_order[st.party_order.size() - 1])
+	var prev_party_sz: int = st.party_order.size()
+	eng._handle_enemy_defeat(st.king, big_slime)
+	var new_last_uid: int = int(st.party_order[st.party_order.size() - 1])
+	var joined := st.get_slime(new_last_uid)
+	_check(st.party_order.size() == prev_party_sz + 1 and new_last_uid != prev_last_uid, "§25 新規加入スライムは隊列最後尾に追加")
+	_check(joined != null and joined.level == 99, "§25 敵Lv500の加入時はmin(500,99)=Lv99を引き継ぐ")
+
+	# 非スライム系（ゴブリン）は加入しない（§25）
+	var gob := GameModels.create_from_archetype(st.alloc_uid(), "goblin", 10, "", true)
+	gob.pos = st.king.pos
+	dm.current_floor.enemies.append(gob)
+	var sz_before := st.party_order.size()
+	eng._handle_enemy_defeat(st.king, gob)
+	_check(st.party_order.size() == sz_before, "§25 非スライム系モンスターは仲間にならない")
+
+	# 目標ダンジョン総数30個以上（dimentia別カウントで30+1=31 §22）
+	_check(GameCatalog.get_dungeons().size() >= 30, "§22 ダンジョン定義が30個以上ある")
+
+func _test_army_1050_query_bulk_and_autonomous_alignment() -> void:
+	var st := GameState.new()
+	var t0: int = Time.get_ticks_msec()
+	for i in range(1046):
+		var arch := "carrier_slime" if i % 5 == 0 else "green_slime"
+		st.recruit_slime(arch, (i % 50) + 1, "軍団%04d" % i, true)
+	var carriers := st.query_slimes({"role": "運搬"}, "level", false)
+	var order_before := st.party_order.duplicate()
+	_check(st.slimes.size() == 1050 and carriers.size() > 200, "§26 1050体規模の軍団管理・フィルター動作")
+	_check(st.party_order == order_before, "§26 表示ソートは実際の隊列順を変更しない")
+	var t1: int = Time.get_ticks_msec()
+	_check((t1 - t0) < 3000, "§26 1050体の生成・検索・ソートが高速完了(%dms)" % (t1 - t0))
+
+	# 一括先頭移動（冒険中の座標瞬間移動なし §27）
+	var dm := DungeonManager.new(st)
+	var eng := TurnEngine.new(st, dm, 4040)
+	var target_u: GameModels.SlimeUnit = carriers[0]
+	var pos_before := target_u.pos
+	st.reorder_party_bulk("MOVE_FRONT", [target_u.uid])
+	_check(int(st.party_order[0]) == target_u.uid and target_u.pos == pos_before, "§26/§27 隊列変更直後にマップ座標を瞬間移動させない")
+
+	# 幅1マス通路での位置交換（Swap §28）と空きマス優先すれ違い（§28）
+	var st2 := GameState.new()
+	var dm2 := DungeonManager.new(st2)
+	var eng2 := TurnEngine.new(st2, dm2, 5050)
+	# 通路のみ（y=1 のみ床: x=1..5）
+	var corr := GameModels.FloorData.new()
+	corr.dungeon_id = "corr"
+	corr.floor_num = 1
+	corr.width = 7
+	corr.height = 3
+	corr.tiles.resize(21)
+	corr.tiles.fill(1)
+	for x in range(1, 6):
+		corr.set_tile(Vector2i(x, 1), 0)
+	dm2.set_custom_floor_for_test(corr, Vector2i(1, 1))
+	var a: GameModels.SlimeUnit = st2.slimes[0]
+	var b: GameModels.SlimeUnit = st2.slimes[1]
+	# 王様=(4,1)、B=(3,1)、A=(2,1) の状態で隊列順を [A, B] に変更（幅1マスで空きマス迂回不可）
+	st2.party_order = [a.uid, b.uid]
+	for u in st2.slimes:
+		if u != a and u != b:
+			u.in_party = false
+	st2.king.pos = Vector2i(4, 1)
+	dm2.king_trail = [Vector2i(4, 1), Vector2i(3, 1), Vector2i(2, 1)]
+	a.pos = Vector2i(2, 1)
+	a.emerged = true
+	b.pos = Vector2i(3, 1)
+	b.emerged = true
+	dm2.unemerged_queue.clear()
+	dm2.rebuild_occ_grid()
+	eng2.step_action({"type": "wait"})
+	_check(a.pos == Vector2i(3, 1) and b.pos == Vector2i(2, 1), "§28 幅1マス通路では隣接味方同士の位置交換で整列する", "A=%s B=%s" % [str(a.pos), str(b.pos)])
+
+	# 階段移動時の即時整列（§27）
+	var st3 := GameState.new()
+	var dm3 := DungeonManager.new(st3)
+	dm3.enter_dungeon("meadow", 333, 1)
+	var s0: GameModels.SlimeUnit = st3.slimes[0]
+	var s1: GameModels.SlimeUnit = st3.slimes[1]
+	st3.party_order = [s1.uid, s0.uid]
+	dm3.change_floor(1)
+	_check(int(dm3.unemerged_queue[0]) == s1.uid and int(dm3.unemerged_queue[1]) == s0.uid, "§27 階段移動時は指定隊列順で即座に整列して順次出現する")
+
+func _test_empty_tile_passing_without_swap() -> void:
+	## 広い部屋ではSwapを使わず、空きマスのみですれ違い整列すること（§28）
+	var st := GameState.new()
+	var dm := DungeonManager.new(st)
+	var eng := TurnEngine.new(st, dm, 6060)
+	var room := _make_rect_floor("wide_room", 1, 9, 5)
+	dm.set_custom_floor_for_test(room, Vector2i(1, 2))
+	var a: GameModels.SlimeUnit = st.slimes[0]
+	var b: GameModels.SlimeUnit = st.slimes[1]
+	st.party_order = [a.uid, b.uid]
+	for u in st.slimes:
+		if u != a and u != b:
+			u.in_party = false
+	st.king.pos = Vector2i(5, 2)
+	dm.king_trail = [Vector2i(5, 2), Vector2i(4, 2), Vector2i(3, 2)]
+	a.pos = Vector2i(3, 2)
+	a.emerged = true
+	b.pos = Vector2i(4, 2)
+	b.emerged = true
+	dm.unemerged_queue.clear()
+	dm.rebuild_occ_grid()
+
+	var swap_count: int = 0
+	var overlapped: bool = false
+	for _t in range(6):
+		var res := eng.step_action({"type": "wait"})
+		for ev in res.get("events", []):
+			if String(ev.get("kind", "")) == "swap":
+				swap_count += 1
+		if a.pos == b.pos or a.pos == st.king.pos or b.pos == st.king.pos:
+			overlapped = true
+	_check(swap_count == 0 and not overlapped, "§28 広い部屋ではSwap・重複を一切使わず空きマスですれ違う", "swap=%d overlap=%s" % [swap_count, str(overlapped)])
+	_check(a.pos == Vector2i(4, 2) and b.pos == Vector2i(3, 2), "§28 空きマスすれ違いで隊列順通りに整列完了", "A=%s B=%s" % [str(a.pos), str(b.pos)])
+
+func _test_facility_upgrades_house_barrack_and_elixir() -> void:
+	var st := GameState.new()
+	# 合成限定 elixir_drop は鍛冶Lv2未満不可・他経路不可（§14）
+	_check(not st.grant_item_to_storage("elixir_drop", 1, "SHOP"), "§14 聖霊の雫は購入不可")
+	st.grant_item_to_storage("herb", 5, "PRODUCTION")
+	st.grant_item_to_storage("magic_crystal", 1, "SPECIAL_DROP")
+	st.buy_shop_item("catalyst", 1)
+	var early_craft := st.craft_recipe("synth_elixir_drop", false)
+	_check(not bool(early_craft["ok"]), "§14/§2 聖霊の雫は鍛冶合成所Lv1では作成不可")
+
+	# 鍛冶合成所をLv2へ増築 → 作成可能になる
+	st.gold += 300
+	st.grant_item_to_storage("stone", 4, "PRODUCTION")
+	st.grant_item_to_storage("iron_ore", 2, "PRODUCTION")
+	var up_sm := st.upgrade_facility("smithy")
+	_check(bool(up_sm["ok"]) and st.get_facility_level("smithy") == 2, "§2 鍛冶合成所をLv2へ増築成功")
+	var ok_craft := st.craft_recipe("synth_elixir_drop", false)
+	_check(bool(ok_craft["ok"]) and st.get_storage_count("elixir_drop") == 1, "§14 鍛冶Lv2で合成限定の聖霊の雫を生成可能")
+
+	# 民家ボーナス（居住と同行は両立 §3）
+	var u: GameModels.SlimeUnit = st.slimes[0]
+	var base_mhp: int = u.max_hp
+	st.assign_home(u.uid, "house")
+	st.apply_home_rest_bonuses(true)
+	_check(u.max_hp > base_mhp and u.can_accompany(), "§3 民家居住で最大HPボーナスを得つつ同行も維持")
+
+	# 訓練所EXP育成（Lv99上限 §24）
+	var trainee: GameModels.SlimeUnit = st.slimes[2]
+	var exp_before: int = trainee.exp
+	var lv_before: int = trainee.level
+	st.assign_work(trainee.uid, "barrack")
+	st.process_facility_production()
+	_check(trainee.level > lv_before or trainee.exp > exp_before, "§2 訓練所に配置したスライムがターン経過でEXP獲得")
+	trainee.add_exp(9999999)
+	st.process_facility_production()
+	_check(trainee.level == 99, "§24 訓練所育成でも味方Lv99上限を超えない")
+
+func _test_king_multislot_and_stack_throw() -> void:
+	var st := GameState.new()
+	var dm := DungeonManager.new(st)
+	var eng := TurnEngine.new(st, dm, 7070)
+	var room := _make_rect_floor("slot_room", 1, 10, 6)
+	dm.set_custom_floor_for_test(room, Vector2i(2, 2))
+	st.king.max_slots = 3
+	st.king.inventory.clear()
+	st.king.add_item("herb", 4)
+	st.king.add_item("branch", 3)
+	st.king.add_item("elixir_drop", 1)
+	_check(st.king.inventory.size() == 3, "§16 王様の拡張後3枠に別種アイテムを格納")
+
+	# 2枠目（branch x3）をまとめて運搬スライムへ投擲受け渡し（§16, §17）
+	var carrier: GameModels.SlimeUnit = st.slimes[1]
+	carrier.inventory.clear()
+	carrier.pos = Vector2i(5, 2)
+	carrier.emerged = true
+	dm.rebuild_occ_grid()
+	eng.step_action({"type": "throw", "dir": Vector2i(1, 0), "slot": 1, "count": -1})
+	_check(carrier.has_items() and String(carrier.inventory[0]["item_id"]) == "branch" and int(carrier.inventory[0]["count"]) == 3, "§16/§17 2枠目のスタックをまとめて運搬スライムへ投擲受け渡し")
+
+	# 残る2枠目（elixir_drop）を使用して全回復
+	st.king.hp = 1
+	eng.step_action({"type": "use_item", "slot": 1})
+	_check(st.king.hp == st.king.max_hp, "§16/§14 指定スロットの聖霊の雫でHP全回復")
+
+func _test_party_presets_and_work_priority() -> void:
+	var st := GameState.new()
+	var s0: GameModels.SlimeUnit = st.slimes[0]
+	var s1: GameModels.SlimeUnit = st.slimes[1]
+	var s2: GameModels.SlimeUnit = st.slimes[2]
+	st.party_order = [s1.uid, s0.uid]
+	st.set_in_party(s2.uid, false)
+	st.save_party_preset("1")
+
+	# 変更後に別座標へ移動させた状態でプリセット読込（座標非瞬間移動・仕事配置優先）
+	s1.pos = Vector2i(9, 9)
+	st.assign_work(s0.uid, "farm")
+	st.party_order = [s2.uid]
+	s2.in_party = true
+	var lr := st.load_party_preset("1")
+	_check(bool(lr["ok"]) and int(st.party_order[0]) == s1.uid, "§26 編成プリセット1の保存・読込成功")
+	_check(s1.pos == Vector2i(9, 9), "§27 プリセット読込直後にマップ座標を瞬間移動させない")
+	_check(not st.get_effective_party().has(s0), "§3/§26 プリセット読込後も仕事配置優先を維持")
