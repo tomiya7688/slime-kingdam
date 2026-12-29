@@ -283,6 +283,19 @@ func _build_layout() -> void:
 			_add_log("セーブしました。")
 	)
 	menu_grid.add_child(b_save)
+	var b_load := Button.new()
+	b_load.text = "ロード"
+	b_load.pressed.connect(func():
+		if FileAccess.file_exists(state.save_path) and state.load_from_disk():
+			dungeon.enter_kingdom()
+			engine.sync_rng_from_state()
+			audio.play_bgm_for_dungeon(dungeon.get_current_dungeon())
+			_add_log("セーブデータを読み込み、王国へ復帰しました。")
+			_refresh_hud()
+		else:
+			_add_log("読み込めるセーブデータがありません。")
+	)
+	menu_grid.add_child(b_load)
 	var b_ret := Button.new()
 	b_ret.text = "図鑑・倉庫"
 	b_ret.pressed.connect(func(): _open_storage_menu())
@@ -719,7 +732,32 @@ func _open_facility_detail(fid: String) -> void:
 				_refresh_hud()
 		)
 		modal_vbox.add_child(hall_btn)
+	if fid == "smithy":
+		var sm_btn := Button.new()
+		sm_btn.text = "鍛冶合成所・工房（内装マップ）に入る"
+		sm_btn.pressed.connect(func():
+			modal_overlay.visible = false
+			if dungeon.enter_fixed_map("facility_smithy_hall", 1):
+				if audio != null:
+					audio.play_bgm_for_dungeon({"id": "facility_smithy_hall"})
+					audio.play_sfx("stairs")
+				_add_log("鍛冶合成所・工房に入った！上り階段(E)で王国へ戻れます。")
+				_refresh_hud()
+		)
+		modal_vbox.add_child(sm_btn)
 	if fid == "shop":
+		var sh_hall_btn := Button.new()
+		sh_hall_btn.text = "王国商店（内装マップ）に入る"
+		sh_hall_btn.pressed.connect(func():
+			modal_overlay.visible = false
+			if dungeon.enter_fixed_map("facility_shop_hall", 1):
+				if audio != null:
+					audio.play_bgm_for_dungeon({"id": "facility_shop_hall"})
+					audio.play_sfx("stairs")
+				_add_log("王国商店・内装に入った！上り階段(E)で王国へ戻れます。")
+				_refresh_hud()
+		)
+		modal_vbox.add_child(sh_hall_btn)
 		var sh_btn := Button.new()
 		sh_btn.text = "商店・クエストを開く"
 		sh_btn.pressed.connect(func(): _open_quest_shop_menu())

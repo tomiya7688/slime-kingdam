@@ -399,7 +399,15 @@ func _build_map_tab() -> void:
 			return
 		if edit_brush <= 4:
 			edit_floor.set_tile(p, edit_brush)
-			if edit_brush == 2:
+			if edit_brush == 0 and is_click:
+				edit_floor.landmark_tiles.erase(p)
+				var gi_idx: int = edit_floor.find_ground_item_idx(p)
+				if gi_idx != -1:
+					edit_floor.ground_items.remove_at(gi_idx)
+				for ei in range(edit_floor.enemies.size() - 1, -1, -1):
+					if edit_floor.enemies[ei].pos == p:
+						edit_floor.enemies.remove_at(ei)
+			elif edit_brush == 2:
 				edit_floor.down_stairs = p
 			elif edit_brush == 3:
 				edit_floor.up_stairs = p

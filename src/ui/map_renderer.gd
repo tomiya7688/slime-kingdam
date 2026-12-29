@@ -402,8 +402,11 @@ func _draw() -> void:
 			continue
 		var er := Rect2(origin + ep * ts, Vector2(ts, ts))
 		var etex := sprites.get_unit_texture(e.archetype_id, _enemy_draw_view(e))
+		var drawn_er: Rect2 = er
 		if etex != null:
-			_draw_unit_poyo(etex, er, e.uid, e.is_slime, false)
+			drawn_er = _draw_unit_poyo(etex, er, e.uid, e.is_slime, false)
+		if e.hp < e.max_hp:
+			_draw_unit_hp_bar(drawn_er, e.hp, e.max_hp, Color(1.0, 0.35, 0.30))
 		draw_string(font, er.position + Vector2(2, 9), "L%d" % e.level, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(1.0, 0.85, 0.85))
 		if e.respawn_mode == "FIXED_ONCE":
 			draw_string(font, er.position + Vector2(ts - 11, 10), "★", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color.YELLOW)
@@ -429,6 +432,8 @@ func _draw() -> void:
 		var drawn_r: Rect2 = ur
 		if utex != null:
 			drawn_r = _draw_unit_poyo(utex, ur, u.uid, u.is_slime, false)
+		if u.hp < u.max_hp:
+			_draw_unit_hp_bar(drawn_r, u.hp, u.max_hp, Color(0.35, 0.92, 0.52))
 		_draw_overhead_items(u, Vector2(ur.position.x + ts * 0.5, drawn_r.position.y + ts * 0.08), font, uview)
 
 	for pos_k in tile_counts.keys():
@@ -445,6 +450,8 @@ func _draw() -> void:
 		var drawn_kr: Rect2 = kr
 		if ktex != null:
 			drawn_kr = _draw_unit_poyo(ktex, kr, state.king.uid, true, true)
+		if state.king.hp < state.king.max_hp:
+			_draw_unit_hp_bar(drawn_kr, state.king.hp, state.king.max_hp, Color(1.0, 0.88, 0.25))
 		_draw_overhead_items(state.king, Vector2(kr.position.x + ts * 0.5, drawn_kr.position.y - 2.0), font, kview)
 
 	# 投擲飛行軌跡＋アイテムドット
@@ -605,4 +612,13 @@ func _draw_unit_poyo(tex: Texture2D, base_rect: Rect2, uid: int, is_slime: bool,
 		draw_rect(Rect2(Vector2(sh_cx - base_rect.size.x * 0.28 * sh_scale, sh_cy), Vector2(base_rect.size.x * 0.56 * sh_scale, 4.0)), Color(0.0, 0.0, 0.0, 0.28))
 	draw_texture_rect(tex, drawn_r, false)
 	return drawn_r
+
+func _draw_unit_hp_bar(drawn_rect: Rect2, hp: int, max_hp: int, fill_color: Color) -> void:
+	var ratio: float = clampf(float(hp) / maxf(1.0, float(max_hp)), 0.0, 1.0)
+	var bar_w: float = maxf(16.0, drawn_rect.size.x * 0.82)
+	var bar_h: float = 4.0
+	var bx: float = drawn_rect.position.x + (drawn_rect.size.x - bar_w) * 0.5
+	var by: float = drawn_rect.position.y - 6.0
+	draw_rect(Rect2(Vector2(bx - 1.0, by - 1.0), Vector2(bar_w + 2.0, bar_h + 2.0)), Color(0.05, 0.05, 0.08, 0.85))
+	draw_rect(Rect2(Vector2(bx, by), Vector2(bar_w * ratio, bar_h)), fill_color)
 

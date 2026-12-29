@@ -801,3 +801,9 @@ func _test_encyclopedia_and_audio_volume() -> void:
 	mr.show_minimap = false
 	_check(not mr.show_minimap, "ミニマップ: 表示OFFに切替可能")
 	mr.free()
+
+	_check(dm.enter_fixed_map("facility_smithy_hall", 1) and dm.current_floor.map_category == "facility", "固定マップ: 鍛冶合成所・工房 内装ロード")
+	_check(dm.enter_fixed_map("facility_shop_hall", 1) and dm.current_floor.map_category == "facility", "固定マップ: 王国商店・内装ロード")
+	_check(dm.enter_fixed_map("story_abyss_gate", 1) and dm.current_floor.map_category == "story", "固定マップ: 深淵の門 ストーリーマップロード")
+	AudioManager.load_map_bgm_config()
+	_check(AudioManager.resolve_bgm_for_location("story_abyss_gate") == "dungeon_dimentia", "サウンド: 深淵の門BGM解決")
