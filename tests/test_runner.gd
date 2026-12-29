@@ -21,6 +21,7 @@ func _init() -> void:
 	_test_party_presets_and_work_priority()
 	_test_forced_pixel_budget_and_all_6view_dted_assets()
 	_test_sample_dot_project_json_v2_and_facing()
+	_test_king_unique_skills_fx_and_balance()
 	print("=== 結果: PASS=%d / FAIL=%d ===" % [passed, failed])
 	quit(0 if failed == 0 else 1)
 
