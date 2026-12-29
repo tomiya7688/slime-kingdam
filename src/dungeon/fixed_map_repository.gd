@@ -198,3 +198,9 @@ static func build_user_save_path(map_id: String, floor_num: int = 1) -> String:
 	if floor_num <= 0:
 		return USER_DIR + "%s.json" % safe_id
 	return USER_DIR + "%s_f%d.json" % [safe_id, floor_num]
+
+static func delete_user_override(map_id: String, floor_num: int = 1) -> bool:
+	var path: String = build_user_save_path(map_id, floor_num)
+	if not FileAccess.file_exists(path):
+		return false
+	return DirAccess.remove_absolute(path) == OK

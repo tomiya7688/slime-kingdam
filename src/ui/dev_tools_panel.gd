@@ -19,6 +19,7 @@ var edit_category: String = "fixed_dungeon"
 var edit_map_id: String = "custom_map"
 var edit_map_name: String = "カスタム固定マップ"
 var edit_bgm_id: String = ""
+var edit_enemy_arch: String = "green_slime"
 var map_canvas: Control = null
 
 func _init(game_state: GameState, dungeon_mgr: DungeonManager, audio_mgr: AudioManager) -> void:
@@ -316,6 +317,21 @@ func _build_map_tab() -> void:
 	)
 	ctrl_row.add_child(exp_btn)
 
+	var reset_map_btn := Button.new()
+	reset_map_btn.text = "上書き削除(既定へ)"
+	reset_map_btn.pressed.connect(func():
+		_sync_edit_meta_to_floor()
+		if FixedMapRepository.delete_user_override(edit_floor.dungeon_id, edit_floor.floor_num):
+			var def_fl := FixedMapRepository.find_map_for(edit_floor.dungeon_id, edit_floor.floor_num, state)
+			if def_fl != null:
+				edit_floor = def_fl
+			message_logged.emit("ユーザー保存版を削除し既定マップへ戻しました: %s" % edit_map_id)
+			_rebuild()
+		else:
+			message_logged.emit("削除対象のユーザー保存版はありません。")
+	)
+	ctrl_row.add_child(reset_map_btn)
+
 	var apply_btn := Button.new()
 	apply_btn.text = "このマップで試遊"
 	apply_btn.pressed.connect(func():
@@ -326,7 +342,7 @@ func _build_map_tab() -> void:
 	ctrl_row.add_child(apply_btn)
 	body.add_child(ctrl_row)
 
-	# 3段目: タイル＆配置ブラシ
+	# 3段目: タイル＆配置ブラシ＋固定敵アーキタイプ選択
 	var brush_row := HBoxContainer.new()
 	brush_row.add_theme_constant_override("separation", 4)
 	for entry in [
@@ -341,6 +357,19 @@ func _build_map_tab() -> void:
 			_rebuild()
 		)
 		brush_row.add_child(bb)
+	var arch_opt := OptionButton.new()
+	var arch_keys := ["green_slime", "blue_slime", "fire_knight", "goblin", "orc_warrior", "stone_golem", "flame_drake", "abyss_lord"]
+	for i in range(arch_keys.size()):
+		var ak: String = String(arch_keys[i])
+		var aname: String = String(GameCatalog.MONSTERS.get(ak, {}).get("name", ak))
+		arch_opt.add_item("敵:%s" % aname, i)
+		arch_opt.set_item_metadata(i, ak)
+		if ak == edit_enemy_arch:
+			arch_opt.select(i)
+	arch_opt.item_selected.connect(func(idx):
+		edit_enemy_arch = String(arch_opt.get_item_metadata(idx))
+	)
+	brush_row.add_child(arch_opt)
 	body.add_child(brush_row)
 
 	var grid_holder := Control.new()
@@ -422,7 +451,7 @@ func _build_map_tab() -> void:
 			edit_floor.add_ground_item(p, "herb", 1, "GROUND")
 		elif is_click and edit_brush == 13:
 			edit_floor.set_tile(p, 0)
-			var en := GameModels.create_from_archetype(state.alloc_uid(), "green_slime", 3, "", true)
+			var en := GameModels.create_from_archetype(state.alloc_uid(), edit_enemy_arch, 3, "", true)
 			en.spawn_uid = "%s_f%d_%d_%d" % [edit_floor.dungeon_id, edit_floor.floor_num, p.x, p.y]
 			en.respawn_mode = "RESPAWN_ON_REENTRY"
 			en.pos = p

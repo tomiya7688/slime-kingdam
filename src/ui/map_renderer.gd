@@ -452,6 +452,11 @@ func _draw() -> void:
 			drawn_kr = _draw_unit_poyo(ktex, kr, state.king.uid, true, true)
 		if state.king.hp < state.king.max_hp:
 			_draw_unit_hp_bar(drawn_kr, state.king.hp, state.king.max_hp, Color(1.0, 0.88, 0.25))
+		if poyo_enabled and playback_speed != "SKIP":
+			var sp_a: float = 0.45 + 0.45 * sin(poyo_time * 5.2)
+			var sp_b: float = 0.45 + 0.45 * sin(poyo_time * 5.2 + 2.1)
+			draw_rect(Rect2(drawn_kr.position + Vector2(drawn_kr.size.x * 0.18, 2.0), Vector2(3, 3)), Color(1.0, 0.96, 0.48, sp_a))
+			draw_rect(Rect2(drawn_kr.position + Vector2(drawn_kr.size.x * 0.78, 4.0), Vector2(2, 2)), Color(1.0, 0.92, 0.35, sp_b))
 		_draw_overhead_items(state.king, Vector2(kr.position.x + ts * 0.5, drawn_kr.position.y - 2.0), font, kview)
 
 	# 投擲飛行軌跡＋アイテムドット

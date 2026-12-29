@@ -811,3 +811,12 @@ func _test_encyclopedia_and_audio_volume() -> void:
 	AudioManager.load_map_bgm_config()
 	_check(AudioManager.resolve_bgm_for_location("story_abyss_gate") == "dungeon_dimentia", "サウンド: 深淵の門BGM解決")
 	_check(AudioManager.resolve_bgm_for_location("facility_mine_pit") == "dungeon_deep", "サウンド: 採掘坑道BGM解決")
+
+	var ov_id := "test_override_cleanup"
+	var ov_fl := dm.preview_floor_with_style("ROOMS", 12, 10, 55)
+	ov_fl.dungeon_id = ov_id
+	ov_fl.floor_num = 1
+	var ov_path := FixedMapRepository.build_user_save_path(ov_id, 1)
+	_check(FixedMapRepository.save_floor_to_json(ov_fl, ov_path), "固定マップ上書き: user版保存成功")
+	_check(FixedMapRepository.delete_user_override(ov_id, 1), "固定マップ上書き: user版削除成功")
+	_check(not FileAccess.file_exists(ov_path), "固定マップ上書き: 削除後はファイルが存在しない")
