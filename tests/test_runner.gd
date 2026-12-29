@@ -804,6 +804,10 @@ func _test_encyclopedia_and_audio_volume() -> void:
 
 	_check(dm.enter_fixed_map("facility_smithy_hall", 1) and dm.current_floor.map_category == "facility", "固定マップ: 鍛冶合成所・工房 内装ロード")
 	_check(dm.enter_fixed_map("facility_shop_hall", 1) and dm.current_floor.map_category == "facility", "固定マップ: 王国商店・内装ロード")
+	_check(dm.enter_fixed_map("facility_farm_field", 1) and dm.current_floor.map_category == "facility", "固定マップ: 王国農場・温室 内装ロード")
+	_check(dm.enter_fixed_map("facility_mine_pit", 1) and dm.current_floor.map_category == "facility", "固定マップ: 採掘坑道・入口 内装ロード")
+	_check(dm.enter_fixed_map("facility_lumber_yard", 1) and dm.current_floor.map_category == "facility", "固定マップ: 木こり小屋・製材所 内装ロード")
 	_check(dm.enter_fixed_map("story_abyss_gate", 1) and dm.current_floor.map_category == "story", "固定マップ: 深淵の門 ストーリーマップロード")
 	AudioManager.load_map_bgm_config()
 	_check(AudioManager.resolve_bgm_for_location("story_abyss_gate") == "dungeon_dimentia", "サウンド: 深淵の門BGM解決")
+	_check(AudioManager.resolve_bgm_for_location("facility_mine_pit") == "dungeon_deep", "サウンド: 採掘坑道BGM解決")

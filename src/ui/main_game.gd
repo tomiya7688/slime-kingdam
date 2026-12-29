@@ -45,7 +45,7 @@ func _ready() -> void:
 	_build_layout()
 	audio.play_bgm_for_dungeon(dungeon.get_current_dungeon())
 	_add_log("スライムの王国へようこそ！王冠を被ったスライム王として国を育て、ダンジョンを探索しよう。")
-	_add_log("移動: 矢印/WASD/マップタップ | 視点: V | 技切替: R / 発動: F | 枠: 1-3 | 拾う: G | 投擲: T | 使う: U | 階段/施設: E | スキップ: Tab")
+	_add_log("移動: 矢印/WASD/マップタップ | 視点: V | 地図: M | 技切替: R / 発動: F | 枠: 1-3 | 拾う: G | 投擲: T | 使う: U | 階段/施設: E | スキップ: Tab")
 	_refresh_hud()
 
 func _setup_japanese_font() -> void:
@@ -506,6 +506,8 @@ func _do_action(action: Dictionary) -> void:
 			audio.play_events_sfx(evs)
 			if bool(res.get("floor_changed", false)):
 				audio.play_bgm_for_dungeon(dungeon.get_current_dungeon())
+				if dungeon.is_in_kingdom() and state.save_to_disk():
+					_add_log("王国への帰還に伴いオートセーブしました。")
 	else:
 		renderer.skip_pending_events()
 	_refresh_hud()
@@ -663,6 +665,8 @@ func _open_dungeon_menu() -> void:
 		btn.text = "[%s/%s] %s (%s)" % [d["group"], "固定" if String(d["mode"]) == "FIXED" else "ランダム", d["name"], fl_s]
 		btn.pressed.connect(func():
 			modal_overlay.visible = false
+			if state.save_to_disk():
+				_add_log("出発前にオートセーブしました。")
 			dungeon.enter_dungeon(did)
 			if audio != null:
 				audio.play_bgm_for_dungeon(d)
@@ -706,58 +710,31 @@ func _open_facility_detail(fid: String) -> void:
 			minigame_panel.open_mode(mode)
 		)
 		modal_vbox.add_child(m_btn)
-	if fid == "house":
-		var room_btn := Button.new()
-		room_btn.text = "民家・休憩室（内装マップ）に入る"
-		room_btn.pressed.connect(func():
+	var interior_map_table := {
+		"house": ["facility_house_room", "民家・休憩室（内装マップ）に入る"],
+		"farm": ["facility_farm_field", "王国農場・温室（内装マップ）に入る"],
+		"mine": ["facility_mine_pit", "採掘坑道・入口（内装マップ）に入る"],
+		"lumber": ["facility_lumber_yard", "木こり小屋・製材所（内装マップ）に入る"],
+		"barrack": ["facility_barrack_hall", "訓練所・演習場（内装マップ）に入る"],
+		"smithy": ["facility_smithy_hall", "鍛冶合成所・工房（内装マップ）に入る"],
+		"shop": ["facility_shop_hall", "王国商店（内装マップ）に入る"],
+	}
+	if interior_map_table.has(fid):
+		var im_info: Array = interior_map_table[fid]
+		var im_id: String = String(im_info[0])
+		var im_btn := Button.new()
+		im_btn.text = String(im_info[1])
+		im_btn.pressed.connect(func():
 			modal_overlay.visible = false
-			if dungeon.enter_fixed_map("facility_house_room", 1):
+			if dungeon.enter_fixed_map(im_id, 1):
 				if audio != null:
-					audio.play_bgm_for_dungeon({"id": "facility_house_room"})
+					audio.play_bgm_for_dungeon({"id": im_id})
 					audio.play_sfx("stairs")
-				_add_log("民家・休憩室に入った！上り階段(E)で王国へ戻れます。")
+				_add_log("%sに入った！上り階段(E)で王国へ戻れます。" % dungeon.current_floor.map_name)
 				_refresh_hud()
 		)
-		modal_vbox.add_child(room_btn)
-	if fid == "barrack":
-		var hall_btn := Button.new()
-		hall_btn.text = "訓練所・演習場（内装マップ）に入る"
-		hall_btn.pressed.connect(func():
-			modal_overlay.visible = false
-			if dungeon.enter_fixed_map("facility_barrack_hall", 1):
-				if audio != null:
-					audio.play_bgm_for_dungeon({"id": "facility_barrack_hall"})
-					audio.play_sfx("stairs")
-				_add_log("訓練所・演習場に入った！上り階段(E)で王国へ戻れます。")
-				_refresh_hud()
-		)
-		modal_vbox.add_child(hall_btn)
-	if fid == "smithy":
-		var sm_btn := Button.new()
-		sm_btn.text = "鍛冶合成所・工房（内装マップ）に入る"
-		sm_btn.pressed.connect(func():
-			modal_overlay.visible = false
-			if dungeon.enter_fixed_map("facility_smithy_hall", 1):
-				if audio != null:
-					audio.play_bgm_for_dungeon({"id": "facility_smithy_hall"})
-					audio.play_sfx("stairs")
-				_add_log("鍛冶合成所・工房に入った！上り階段(E)で王国へ戻れます。")
-				_refresh_hud()
-		)
-		modal_vbox.add_child(sm_btn)
+		modal_vbox.add_child(im_btn)
 	if fid == "shop":
-		var sh_hall_btn := Button.new()
-		sh_hall_btn.text = "王国商店（内装マップ）に入る"
-		sh_hall_btn.pressed.connect(func():
-			modal_overlay.visible = false
-			if dungeon.enter_fixed_map("facility_shop_hall", 1):
-				if audio != null:
-					audio.play_bgm_for_dungeon({"id": "facility_shop_hall"})
-					audio.play_sfx("stairs")
-				_add_log("王国商店・内装に入った！上り階段(E)で王国へ戻れます。")
-				_refresh_hud()
-		)
-		modal_vbox.add_child(sh_hall_btn)
 		var sh_btn := Button.new()
 		sh_btn.text = "商店・クエストを開く"
 		sh_btn.pressed.connect(func(): _open_quest_shop_menu())

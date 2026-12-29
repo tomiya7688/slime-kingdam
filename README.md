@@ -38,13 +38,18 @@ godot --headless -s res://tests/test_runner.gd
 - **階段昇降 / 施設・ランドマーク調査 / 王国帰還**: `E` / `Enter`
 - **演出スキップ**: `Tab` / 「演出スキップ」ボタン
 - **視点切替（前後左右 / 上俯瞰 / 下仰視）**: `V` / 上部バー「視点」ドロップダウン
+- **ミニマップ表示切替**: `M`（右上に階段・敵・味方・アイテム・王様を表示）
+- **音量設定・ミュート**: 上部バー `音:ON/OFF` / `♪`（BGM・効果音の個別スライダー）
 - **6面ドット絵図鑑・工房**: 右メニュー「6面ドット図鑑・工房」（16×16上限強制・内蔵編集対応）
+- **王国図鑑・統計**: 右メニュー「王国図鑑・統計」（モンスター19種・アイテム14種・冒険統計）
+- **手動セーブ / ロード**: 右メニュー「セーブ」 / 「ロード」（ダンジョン出発前・帰還時のオートセーブ対応）
 - **マップ直接操作**: クリック / タップで移動・攻撃・投擲・調査
 
 ## ドット絵制作パイプライン（Hyper Dot Editor 連携）
 
-- [`scripts/build_dot_assets.py`](scripts/build_dot_assets.py) から `tomiya7688/dot_editor` の Rust CLI (`pixel-cli`) を呼び出し、**最大辺16px・総画素数256px（強制ドット絵上限）** で全274枚の `dtEd` チャンク付きPNGを生成します。
+- [`scripts/build_dot_assets.py`](scripts/build_dot_assets.py) から `tomiya7688/dot_editor` の Rust CLI (`pixel-cli`) を呼び出し、**ユニット/タイル16×16・アイテム12×12・施設/ランドマーク32×32（2×2相当）** の `dtEd` チャンク付きPNG（全274枚）を生成します。
 - ユニット19種・アイテム14種・施設/ランドマーク11種はすべて **前後左右上下の6方向ビュー**（`front`/`back`/`left`/`right`/`top`/`bottom`）を持ち、[`DotSpriteRegistry`](src/ui/dot_sprite_registry.gd) が起動時に `dtEd` チャンクと画素数上限を検証します。
+- [`MapRenderer`](src/ui/map_renderer.gd) ではスライムの **ぽよぽよ伸縮アニメーション（縦横逆位相＋個体別位相＋接地影＋行動後ぷるん振動）**、頭上HPバー、技エフェクトを描画します（`SKIP` 時は無効化して §10 の決定性を維持）。
 - 制作ルールとノウハウは [`docs/dot-art-guidelines.md`](docs/dot-art-guidelines.md) に蓄積します。
 
 ```bash
@@ -54,17 +59,19 @@ python3 scripts/build_dot_assets.py
 ## BGM・効果音パイプライン
 
 - [`scripts/build_audio_assets.py`](scripts/build_audio_assets.py)（Python標準ライブラリのみ・外部ソフト不要）で、ループ対応 BGM 5曲（`kingdom`, `dungeon_meadow`, `dungeon_deep`, `dungeon_dimentia`, `game_over`）と効果音 14種を `22050Hz / 16bit mono WAV` で生成します。
-- [`AudioManager`](src/audio/audio_manager.gd) がエリア別 BGM 切替・SFX プール再生・ミュート（上部バー `音:ON/OFF`）を演出層のみで処理し、§10 の再生速度不変性を保ちます。
+- [`AudioManager`](src/audio/audio_manager.gd) がエリア別 BGM 切替・SFX プール再生・ミュート・BGM/SFX個別音量スライダーを演出層のみで処理し、§10 の再生速度不変性を保ちます。
 
 ```bash
 python3 scripts/build_audio_assets.py
 ```
 
-## 開発者ツール（マップBGM設定 ＆ マップ設計エディタ）
+## 固定マップ管理基盤 ＆ 開発者ツール
 
+- [`FixedMapRepository`](src/dungeon/fixed_map_repository.gd) により、**4カテゴリ**（`town` 街・拠点 / `facility` 施設内装 / `story` ストーリー重要地点 / `fixed_dungeon` 固定構造ダンジョン）のマップを `data/fixed_maps/`（既定）および `user://fixed_maps/`（ユーザー保存優先）の JSON v2 で管理します。
+- 王国の全7施設（民家・農場・鉱山・木こり小屋・鍛冶合成所・商店・訓練所）、`王冠の記憶の間`・`深淵の門`、`古代の祠`（1F〜3F）を収録しています。
 - 右メニュー「開発者ツール」から起動できます。
-  - **マップBGM設定**: 王国および全31ダンジョンごとにBGMを割り当て・試聴・既定リセットし、`user://map_audio_config.json`（初期値は [`data/map_audio_config.json`](data/map_audio_config.json)）へ保存できます。
-  - **マップ設計・生成確認**: 5種類の自動生成スタイル（`ROOMS` / `CAVERN` / `MAZE` / `ARENA` / `CROSS`）のプレビュー切替、タイル編集、JSON保存、およびそのまま試遊が可能です。`dimentia` では階層ごとに生成スタイルが切り替わり、単調さを防ぎます。
+  - **マップBGM設定**: 固定マップ・王国・全31ダンジョンごとにBGMを割り当て・試聴・既定リセットし、`user://map_audio_config.json`（初期値は [`data/map_audio_config.json`](data/map_audio_config.json)）へ保存できます。
+  - **固定マップ設計・生成確認**: 4カテゴリのメタデータ編集、固定マップ読込・保存、タイル＆配置ブラシ（床／壁／階段／出発門／開始`S`／王座／やくそう／固定敵・床クリックで消去）、5種の自動生成スタイル（`ROOMS` / `CAVERN` / `MAZE` / `ARENA` / `CROSS`）のプレビュー切替、およびそのまま試遊が可能です。`dimentia` では階層ごとに生成スタイルが切り替わります。
 
 ## 実装済み確定仕様一覧
 
