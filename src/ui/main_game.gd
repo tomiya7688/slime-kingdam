@@ -7,6 +7,7 @@ var state: GameState
 var dungeon: DungeonManager
 var engine: TurnEngine
 var sprites: DotSpriteRegistry
+var audio: AudioManager
 var renderer: MapRenderer
 var map_holder: Control
 var status_label: Label
@@ -37,9 +38,12 @@ func _ready() -> void:
 	dungeon = DungeonManager.new(state)
 	engine = TurnEngine.new(state, dungeon, 20261228)
 	sprites = DotSpriteRegistry.new()
+	audio = AudioManager.new()
+	add_child(audio)
 	_build_layout()
+	audio.play_bgm_for_dungeon(dungeon.get_current_dungeon())
 	_add_log("スライムの王国へようこそ！王冠を被ったスライム王として国を育て、ダンジョンを探索しよう。")
-	_add_log("移動: 矢印/WASD/マップタップ | 視点切替: V | 枠選択: 1-3 | 拾う: G | 投擲: T | 使う: U | 施設/階段: E | スキップ: Tab")
+	_add_log("移動: 矢印/WASD/マップタップ | 視点: V | 技切替: R / 発動: F | 枠: 1-3 | 拾う: G | 投擲: T | 使う: U | 階段/施設: E | スキップ: Tab")
 	_refresh_hud()
 
 func _setup_japanese_font() -> void:
@@ -61,13 +65,21 @@ func _build_layout() -> void:
 	main_vbox.add_theme_constant_override("separation", 4)
 	add_child(main_vbox)
 
-	# 上部ステータス・視点・速度・戦術バー
+	# 上部ステータス・視点・速度・戦術・音量バー
 	var top_panel := PanelContainer.new()
 	var top_hbox := HBoxContainer.new()
 	top_hbox.add_theme_constant_override("separation", 8)
 	status_label = Label.new()
 	status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_hbox.add_child(status_label)
+
+	var mute_btn := Button.new()
+	mute_btn.text = "音:ON"
+	mute_btn.pressed.connect(func():
+		audio.set_muted(not audio.muted)
+		mute_btn.text = "音:OFF" if audio.muted else "音:ON"
+	)
+	top_hbox.add_child(mute_btn)
 
 	view_opt = OptionButton.new()
 	var views_meta := [["視点:RPG(前後左右)", "RPG"], ["視点:上(俯瞰)", "TOP"], ["視点:下(仰視)", "BOTTOM"]]
