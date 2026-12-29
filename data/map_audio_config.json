@@ -3,6 +3,7 @@
   "overrides": {
     "kingdom": "kingdom",
     "facility_barrack_hall": "kingdom",
+    "facility_house_room": "kingdom",
     "story_crown_sanctum": "dungeon_deep",
     "ancient_shrine": "dungeon_deep",
     "meadow": "dungeon_meadow",

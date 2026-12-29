@@ -32,6 +32,7 @@ var throw_fx: Dictionary = {} # {"from": Vector2, "to": Vector2, "color": Color,
 var poyo_enabled: bool = true
 var poyo_time: float = 0.0
 var unit_jiggle: Dictionary = {} # uid -> float (残りぷるん振幅タイマー)
+var show_minimap: bool = true
 
 func _init(game_state: GameState, dungeon_mgr: DungeonManager, sprite_registry: DotSpriteRegistry = null) -> void:
 	state = game_state
@@ -503,6 +504,43 @@ func _draw() -> void:
 	if anim_hint != "":
 		draw_rect(Rect2(Vector2(10, 10), Vector2(540, 28)), Color(0, 0, 0, 0.72))
 		draw_string(font, Vector2(18, 29), anim_hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1.0, 0.95, 0.72))
+
+	if show_minimap:
+		_draw_minimap(f, font)
+
+func _draw_minimap(f: GameModels.FloorData, font: Font) -> void:
+	var cell: float = 4.0 if (f.width <= 30 and f.height <= 22) else 3.0
+	var pad: float = 6.0
+	var mw: float = f.width * cell
+	var mh: float = f.height * cell
+	var origin_m := Vector2(view_size.x - mw - pad - 10.0, 10.0)
+	draw_rect(Rect2(origin_m - Vector2(pad, pad), Vector2(mw + pad * 2.0, mh + pad * 2.0 + 14.0)), Color(0.04, 0.06, 0.10, 0.78))
+	draw_rect(Rect2(origin_m - Vector2(pad, pad), Vector2(mw + pad * 2.0, mh + pad * 2.0 + 14.0)), Color(0.45, 0.62, 0.85, 0.6), false, 1.0)
+	for y in range(f.height):
+		for x in range(f.width):
+			var t: int = f.get_tile(Vector2i(x, y))
+			var col := Color(0.24, 0.30, 0.38, 0.85)
+			if t == 1:
+				continue
+			elif t == 2:
+				col = Color(0.95, 0.82, 0.25)
+			elif t == 3:
+				col = Color(0.35, 0.80, 1.0)
+			elif t == 4:
+				col = Color(0.95, 0.55, 0.28)
+			draw_rect(Rect2(origin_m + Vector2(x, y) * cell, Vector2(cell, cell)), col)
+	for gi in f.ground_items:
+		var gp: Vector2i = gi["pos"]
+		draw_rect(Rect2(origin_m + Vector2(gp) * cell, Vector2(cell, cell)), Color(0.50, 1.0, 0.55))
+	for e in f.enemies:
+		if e.alive:
+			draw_rect(Rect2(origin_m + Vector2(e.pos) * cell, Vector2(cell, cell)), Color(1.0, 0.32, 0.32))
+	for u in state.slimes:
+		if u.alive and u.emerged and u.can_accompany():
+			draw_rect(Rect2(origin_m + Vector2(u.pos) * cell, Vector2(cell, cell)), Color(0.45, 0.85, 1.0))
+	if state.king != null and state.king.alive:
+		draw_rect(Rect2(origin_m + Vector2(state.king.pos) * cell - Vector2(1, 1), Vector2(cell + 2, cell + 2)), Color(1.0, 0.96, 0.45))
+	draw_string(font, origin_m + Vector2(0, mh + 12.0), "MAP (M)", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.82, 0.90, 1.0))
 
 func _draw_overhead_items(u: GameModels.SlimeUnit, top_center: Vector2, font: Font, view: String) -> void:
 	for i in range(u.inventory.size()):

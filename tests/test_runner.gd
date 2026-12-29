@@ -791,3 +791,13 @@ func _test_encyclopedia_and_audio_volume() -> void:
 	am.set_sfx_volume_linear(0.75)
 	_check(absf(am.get_sfx_volume_linear() - 0.75) < 0.05, "音量設定: 効果音音量の設定・取得が一致")
 	am.free()
+
+	var dm := DungeonManager.new(st)
+	_check(dm.enter_fixed_map("ancient_shrine", 2) and dm.current_floor.map_name == "古代の祠 2F", "固定マップ: 古代の祠 2F JSONロード")
+	_check(dm.enter_fixed_map("ancient_shrine", 3) and dm.current_floor.map_name == "古代の祠 最奥(3F)", "固定マップ: 古代の祠 3F JSONロード")
+	_check(dm.enter_fixed_map("facility_house_room", 1) and dm.current_floor.map_category == "facility", "固定マップ: 民家・休憩室 内装ロード")
+	var mr := MapRenderer.new(st, dm)
+	_check(mr.show_minimap, "ミニマップ: 初期状態で表示ON")
+	mr.show_minimap = false
+	_check(not mr.show_minimap, "ミニマップ: 表示OFFに切替可能")
+	mr.free()

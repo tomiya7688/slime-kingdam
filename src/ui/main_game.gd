@@ -421,6 +421,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				renderer.view_angle_mode = String(view_opt.get_item_metadata(next_idx))
 				renderer.queue_redraw()
 				_add_log("視点切替: %s" % view_opt.get_item_text(next_idx))
+			KEY_M:
+				renderer.show_minimap = not renderer.show_minimap
+				renderer.queue_redraw()
+				_add_log("ミニマップ表示: %s" % ("ON" if renderer.show_minimap else "OFF"))
 			KEY_1:
 				selected_slot = 0
 				_refresh_hud()
@@ -499,10 +503,20 @@ func _refresh_hud() -> void:
 	if selected_slot >= state.king.max_slots:
 		selected_slot = maxi(0, state.king.max_slots - 1)
 	var d := dungeon.get_current_dungeon()
-	var loc: String = "スライムの王国" if dungeon.is_in_kingdom() else "%s %dF" % [d["name"], dungeon.current_floor_num]
+	var loc: String = "スライムの王国" if dungeon.is_in_kingdom() else ""
+	if loc == "":
+		if dungeon.current_floor != null and dungeon.current_floor.map_name != "":
+			loc = dungeon.current_floor.map_name
+		else:
+			loc = "%s %dF" % [String(d.get("name", dungeon.current_dungeon_id)), dungeon.current_floor_num]
+	var status_fx: String = ""
+	if state.king.buff_turns > 0:
+		status_fx += " バフ↑%d" % state.king.buff_turns
+	if state.king.debuff_turns > 0:
+		status_fx += " 弱体↓%d" % state.king.debuff_turns
 	var eff := state.get_effective_party().size()
-	status_label.text = "[%s] 王様Lv%d HP%d/%d G:%d | 同行:%d(未:%d) | T:%d" % [
-		loc, state.king.level, state.king.hp, state.king.max_hp,
+	status_label.text = "[%s] 王様Lv%d HP%d/%d%s G:%d | 同行:%d(未:%d) | T:%d" % [
+		loc, state.king.level, state.king.hp, state.king.max_hp, status_fx,
 		state.gold, eff, dungeon.unemerged_queue.size(), state.turn_count,
 	]
 	slot_btn.text = "選択枠:%d/%d" % [selected_slot + 1, state.king.max_slots]
@@ -679,6 +693,19 @@ func _open_facility_detail(fid: String) -> void:
 			minigame_panel.open_mode(mode)
 		)
 		modal_vbox.add_child(m_btn)
+	if fid == "house":
+		var room_btn := Button.new()
+		room_btn.text = "民家・休憩室（内装マップ）に入る"
+		room_btn.pressed.connect(func():
+			modal_overlay.visible = false
+			if dungeon.enter_fixed_map("facility_house_room", 1):
+				if audio != null:
+					audio.play_bgm_for_dungeon({"id": "facility_house_room"})
+					audio.play_sfx("stairs")
+				_add_log("民家・休憩室に入った！上り階段(E)で王国へ戻れます。")
+				_refresh_hud()
+		)
+		modal_vbox.add_child(room_btn)
 	if fid == "barrack":
 		var hall_btn := Button.new()
 		hall_btn.text = "訓練所・演習場（内装マップ）に入る"
