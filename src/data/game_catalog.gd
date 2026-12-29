@@ -348,45 +348,48 @@ static func get_skills_for(species_id: String, color_id: String, level: int) -> 
 	var skills: Array = []
 	match color_id:
 		"green":
-			skills.append({"id": "leaf_strike", "name": "リーフアタック", "kind": "attack", "power": 1.25, "range": 1})
+			skills.append({"id": "leaf_strike", "name": "リーフアタック", "kind": "attack", "fx": "slash", "power": 1.25, "range": 1})
 			if level >= 5:
-				skills.append({"id": "nature_breeze", "name": "緑のそよ風", "kind": "heal", "power": 0.6, "range": 1})
+				skills.append({"id": "nature_breeze", "name": "緑のそよ風", "kind": "heal", "fx": "heal", "power": 0.6, "range": 1})
 		"red":
-			skills.append({"id": "ember", "name": "ひのこ", "kind": "attack", "power": 1.35, "range": 2})
+			skills.append({"id": "ember", "name": "ひのこ", "kind": "attack", "fx": "fire", "power": 1.35, "range": 2})
 			if level >= 8:
-				skills.append({"id": "flame_wave", "name": "火炎波", "kind": "attack", "power": 1.7, "range": 2})
+				skills.append({"id": "flame_wave", "name": "火炎波", "kind": "attack", "fx": "fire", "power": 1.7, "range": 2})
 		"blue":
-			skills.append({"id": "ice_shard", "name": "アイスシャード", "kind": "attack", "power": 1.3, "range": 2})
+			skills.append({"id": "ice_shard", "name": "アイスシャード", "kind": "attack", "fx": "ice", "power": 1.3, "range": 2})
 			if level >= 8:
-				skills.append({"id": "aqua_guard", "name": "水幕", "kind": "heal", "power": 0.7, "range": 1})
+				skills.append({"id": "aqua_guard", "name": "水幕", "kind": "heal", "fx": "heal", "power": 0.7, "range": 1})
 		"yellow":
-			skills.append({"id": "spark", "name": "スパーク", "kind": "attack", "power": 1.35, "range": 2})
+			skills.append({"id": "spark", "name": "スパーク", "kind": "attack", "fx": "thunder", "power": 1.35, "range": 2})
 		"white":
-			skills.append({"id": "slime_heal", "name": "ぷるぷるヒール", "kind": "heal", "power": 1.0, "range": 2})
+			skills.append({"id": "slime_heal", "name": "ぷるぷるヒール", "kind": "heal", "fx": "heal", "power": 1.0, "range": 2})
 		"black":
-			skills.append({"id": "dark_mist", "name": "ダークミスト", "kind": "debuff", "power": 1.15, "range": 2})
+			skills.append({"id": "dark_mist", "name": "ダークミスト", "kind": "debuff", "fx": "dark", "power": 1.15, "range": 2})
 		"silver":
-			skills.append({"id": "iron_tackle", "name": "鋼体タックル", "kind": "attack", "power": 1.3, "range": 1})
+			skills.append({"id": "iron_tackle", "name": "鋼体タックル", "kind": "attack", "fx": "slash", "power": 1.3, "range": 1})
 		"gold":
-			skills.append({"id": "royal_ray", "name": "ロイヤルレイ", "kind": "attack", "power": 1.65, "range": 2})
+			skills.append({"id": "royal_ray", "name": "ロイヤルレイ", "kind": "attack", "fx": "royal_ray", "power": 1.65, "range": 2})
 	# 種族固有技
 	match species_id:
 		"king":
-			skills.append({"id": "king_command", "name": "王者の号令", "kind": "attack", "power": 1.5, "range": 2})
+			# 王様固有スキル3種（号令バフ・範囲王光・範囲回復）
+			skills.append({"id": "royal_order", "name": "王者の号令", "kind": "king_buff", "fx": "royal_order", "power": 1.4, "range": 3, "cooldown": 4})
+			skills.append({"id": "crown_flare", "name": "王冠の閃光", "kind": "king_aoe", "fx": "crown_flare", "power": 1.75, "range": 3, "cooldown": 5})
+			skills.append({"id": "royal_mend", "name": "慈悲の勅命", "kind": "king_heal", "fx": "heal", "power": 1.2, "range": 3, "cooldown": 5})
 		"carrier":
-			skills.append({"id": "sturdy_dash", "name": "しっかり運搬", "kind": "attack", "power": 1.05, "range": 1})
+			skills.append({"id": "sturdy_dash", "name": "しっかり運搬", "kind": "attack", "fx": "slash", "power": 1.05, "range": 1})
 		"warrior":
-			skills.append({"id": "power_slash", "name": "パワースラッシュ", "kind": "attack", "power": 1.55, "range": 1})
+			skills.append({"id": "power_slash", "name": "パワースラッシュ", "kind": "attack", "fx": "slash", "power": 1.55, "range": 1})
 		"mage":
-			skills.append({"id": "arcane_bolt", "name": "魔弾", "kind": "attack", "power": 1.45, "range": 3})
+			skills.append({"id": "arcane_bolt", "name": "魔弾", "kind": "attack", "fx": "thunder", "power": 1.45, "range": 3})
 		"healer":
-			skills.append({"id": "high_heal", "name": "王国ヒール", "kind": "heal", "power": 1.35, "range": 2})
+			skills.append({"id": "high_heal", "name": "王国ヒール", "kind": "heal", "fx": "heal", "power": 1.35, "range": 2})
 		"metal":
-			skills.append({"id": "metal_bash", "name": "メタルクラッシュ", "kind": "attack", "power": 1.4, "range": 1})
+			skills.append({"id": "metal_bash", "name": "メタルクラッシュ", "kind": "attack", "fx": "slash", "power": 1.4, "range": 1})
 		"royal_guard":
-			skills.append({"id": "guard_strike", "name": "近衛の一撃", "kind": "attack", "power": 1.7, "range": 1})
+			skills.append({"id": "guard_strike", "name": "近衛の一撃", "kind": "attack", "fx": "royal_ray", "power": 1.7, "range": 1})
 		"prism":
-			skills.append({"id": "prism_burst", "name": "プリズムバースト", "kind": "attack", "power": 1.8, "range": 3})
+			skills.append({"id": "prism_burst", "name": "プリズムバースト", "kind": "attack", "fx": "crown_flare", "power": 1.8, "range": 3})
 	return skills
 
 static func get_dungeons() -> Array:
@@ -395,21 +398,21 @@ static func get_dungeons() -> Array:
 		{
 			"id": "meadow", "name": "始まりの草原", "group": "序盤", "mode": "RANDOM",
 			"floors": 5, "is_infinite": false, "base_level": 1, "level_step": 1,
-			"width": 24, "height": 18, "enemy_count": 5,
+			"width": 24, "height": 18, "enemy_count": 8,
 			"pool": ["green_slime", "carrier_slime", "goblin"],
 			"items": ["herb", "seed", "branch"],
 		},
 		{
 			"id": "forest", "name": "深緑の森", "group": "序盤", "mode": "RANDOM",
 			"floors": 8, "is_infinite": false, "base_level": 3, "level_step": 1,
-			"width": 26, "height": 18, "enemy_count": 7,
+			"width": 26, "height": 18, "enemy_count": 11,
 			"pool": ["green_slime", "carrier_slime", "blue_slime", "goblin", "cave_bat"],
 			"items": ["herb", "branch", "big_log", "seed"],
 		},
 		{
 			"id": "ancient_shrine", "name": "古代の祠", "group": "ストーリー", "mode": "FIXED",
 			"floors": 3, "is_infinite": false, "base_level": 5, "level_step": 2,
-			"width": 20, "height": 15, "enemy_count": 5,
+			"width": 20, "height": 15, "enemy_count": 7,
 			"pool": ["blue_slime", "heal_slime", "goblin"],
 			"items": ["stone", "herb", "iron_ore"],
 			"fixed_spawns": {
@@ -431,28 +434,28 @@ static func get_dungeons() -> Array:
 		{
 			"id": "mine_dungeon", "name": "地下鉱山", "group": "中盤", "mode": "RANDOM",
 			"floors": 12, "is_infinite": false, "base_level": 6, "level_step": 1,
-			"width": 26, "height": 18, "enemy_count": 9,
+			"width": 26, "height": 18, "enemy_count": 14,
 			"pool": ["fire_knight", "thunder_slime", "shadow_slime", "orc_warrior", "stone_golem"],
 			"items": ["stone", "iron_ore", "fire_ore"],
 		},
 		{
 			"id": "ice_cave", "name": "氷結洞窟", "group": "中盤", "mode": "RANDOM",
 			"floors": 15, "is_infinite": false, "base_level": 12, "level_step": 2,
-			"width": 26, "height": 18, "enemy_count": 10,
+			"width": 26, "height": 18, "enemy_count": 15,
 			"pool": ["blue_slime", "king_carrier", "heal_slime", "stone_golem"],
 			"items": ["ice_crystal", "stone", "herb"],
 		},
 		{
 			"id": "swarm_valley", "name": "大群の渓谷", "group": "特殊", "mode": "RANDOM",
 			"floors": 10, "is_infinite": false, "base_level": 8, "level_step": 2,
-			"width": 32, "height": 24, "enemy_count": 28,
+			"width": 32, "height": 24, "enemy_count": 40,
 			"pool": ["green_slime", "blue_slime", "fire_knight", "goblin", "orc_warrior"],
 			"items": ["herb", "iron_ore", "seed"],
 		},
 		{
 			"id": "dimentia", "name": "dimentia", "group": "無限", "mode": "RANDOM",
 			"floors": 0, "is_infinite": true, "base_level": 1, "level_step": 0,
-			"width": 28, "height": 20, "enemy_count": 10,
+			"width": 28, "height": 20, "enemy_count": 16,
 			"pool": ["green_slime", "blue_slime", "fire_knight", "thunder_slime", "shadow_slime", "metal_slime", "orc_warrior", "stone_golem", "flame_drake", "abyss_lord"],
 			"items": ["herb", "iron_ore", "ice_crystal", "fire_ore", "big_log"],
 		},

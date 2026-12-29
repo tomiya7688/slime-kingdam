@@ -71,7 +71,9 @@ func step_action(action: Dictionary) -> Dictionary:
 		"wait":
 			_emit("wait", "王様は待機した")
 		"skill":
-			_king_use_skill()
+			var sid: String = String(action.get("skill_id", ""))
+			if not _king_use_skill(sid):
+				return {"ok": false, "king_dead": false, "events": [], "logs": ["そのスキルはクールダウン中です"]}
 		"pickup":
 			if not _try_pickup_ground(state.king):
 				return {"ok": false, "king_dead": false, "events": [], "logs": ["拾えるアイテムがない（または所持枠が満杯）"]}
@@ -112,6 +114,7 @@ func step_action(action: Dictionary) -> Dictionary:
 			_emit("wait", "王様は待機した")
 
 	state.turn_count += 1
+	_tick_unit_timers(state.king)
 	if not floor_changed:
 		_run_ally_turns()
 		if king_moved_to_new_tile:
@@ -133,17 +136,98 @@ func step_action(action: Dictionary) -> Dictionary:
 		"logs": logs,
 	}
 
-func _king_use_skill() -> void:
+func _tick_unit_timers(u: GameModels.SlimeUnit) -> void:
+	if u.debuff_turns > 0:
+		u.debuff_turns -= 1
+	if u.buff_turns > 0:
+		u.buff_turns -= 1
+	var cd_keys: Array = u.skill_cooldowns.keys()
+	for k in cd_keys:
+		var rem: int = int(u.skill_cooldowns[k]) - 1
+		if rem <= 0:
+			u.skill_cooldowns.erase(k)
+		else:
+			u.skill_cooldowns[k] = rem
+
+func _king_use_skill(skill_id: String = "") -> bool:
 	var skills: Array = state.king.get_skills()
 	if skills.is_empty():
 		_emit("wait", "使える技がない")
-		return
-	var skill: Dictionary = skills[skills.size() - 1]
-	var target := _find_closest_enemy(state.king.pos, int(skill["range"]))
-	if target == null:
-		_emit("skill", "王様は%sを放ったが対象がいない" % skill["name"])
-		return
-	_perform_attack(state.king, target, float(skill["power"]), String(skill["name"]))
+		return true
+	var skill: Dictionary = {}
+	if skill_id != "":
+		for s in skills:
+			if String(s["id"]) == skill_id:
+				skill = s
+				break
+	if skill.is_empty():
+		# 既定は王者の号令（無ければ末尾スキル）
+		for s in skills:
+			if String(s["id"]) == "royal_order":
+				skill = s
+				break
+		if skill.is_empty():
+			skill = skills[skills.size() - 1]
+	var sid: String = String(skill["id"])
+	var cd_rem: int = int(state.king.skill_cooldowns.get(sid, 0))
+	if cd_rem > 0:
+		return false
+	var cd_max: int = int(skill.get("cooldown", 0))
+	if cd_max > 0:
+		state.king.skill_cooldowns[sid] = cd_max + 1 # このターン末尾で-1されるため
+	var kind: String = String(skill.get("kind", "attack"))
+	var fx: String = String(skill.get("fx", "slash"))
+	var rng_dist: int = int(skill.get("range", 2))
+
+	match kind:
+		"king_buff":
+			# 王者の号令: 周囲味方＆王様にATK/DEFバフ(5T) + 最寄りの敵へ号令波
+			state.king.buff_turns = 5
+			var buffed: int = 1
+			for u in state.get_effective_party():
+				if u.emerged and _chebyshev(state.king.pos, u.pos) <= rng_dist + 2:
+					u.buff_turns = 5
+					buffed += 1
+			_emit("skill_fx", "王者の号令！王様と仲間%d体の攻防が上昇！" % buffed, {"fx": fx, "from": state.king.pos, "to": state.king.pos, "radius": rng_dist})
+			var t := _find_closest_enemy(state.king.pos, rng_dist)
+			if t != null:
+				_perform_attack(state.king, t, float(skill["power"]), String(skill["name"]), fx)
+		"king_aoe":
+			# 王冠の閃光: 射程内の全敵へ高威力王光攻撃
+			var targets: Array = []
+			for e in dungeon.current_floor.enemies:
+				if e.alive and _chebyshev(state.king.pos, e.pos) <= rng_dist:
+					targets.append(e)
+			_emit("skill_fx", "王冠の閃光！周囲に黄金の光が迸る！" % [], {"fx": fx, "from": state.king.pos, "to": state.king.pos, "radius": rng_dist})
+			if targets.is_empty():
+				_emit("skill", "しかし届く敵がいなかった……")
+			else:
+				for e in targets:
+					_perform_attack(state.king, e, float(skill["power"]), String(skill["name"]), fx)
+		"king_heal":
+			# 慈悲の勅命: 王様と周囲の生存同行スライムをまとめて回復
+			var heal_base: int = maxi(18, state.king.level * 5 + 16)
+			var healed_cnt: int = 0
+			var before_k: int = state.king.hp
+			state.king.hp = mini(state.king.max_hp, state.king.hp + heal_base)
+			if state.king.hp > before_k:
+				healed_cnt += 1
+			_emit("skill_fx", "慈悲の勅命！王様と周囲の仲間が癒やされた！" % [], {"fx": "heal", "from": state.king.pos, "to": state.king.pos, "radius": rng_dist})
+			_emit("heal", "", {"uid": state.king.uid, "amount": state.king.hp - before_k, "pos": state.king.pos, "facing": state.king.facing})
+			for u in state.get_effective_party():
+				if u.emerged and _chebyshev(state.king.pos, u.pos) <= rng_dist:
+					var bu: int = u.hp
+					u.hp = mini(u.max_hp, u.hp + heal_base)
+					if u.hp > bu:
+						healed_cnt += 1
+					_emit("heal", "", {"uid": u.uid, "amount": u.hp - bu, "pos": u.pos, "facing": u.facing})
+		_:
+			var target := _find_closest_enemy(state.king.pos, rng_dist)
+			if target == null:
+				_emit("skill_fx", "王様は%sを放ったが対象がいない" % skill["name"], {"fx": fx, "from": state.king.pos, "to": state.king.pos, "radius": 1})
+			else:
+				_perform_attack(state.king, target, float(skill["power"]), String(skill["name"]), fx)
+	return true
 
 func _king_use_item(slot_idx: int) -> Dictionary:
 	if slot_idx < 0 or slot_idx >= state.king.inventory.size():
@@ -309,7 +393,7 @@ func _try_ally_attack(u: GameModels.SlimeUnit, aggressive: bool = false) -> bool
 	if target != null:
 		if String(best_skill["kind"]) == "debuff":
 			target.debuff_turns = 3
-		_perform_attack(u, target, float(best_skill["power"]), String(best_skill["name"]))
+		_perform_attack(u, target, float(best_skill["power"]), String(best_skill["name"]), String(best_skill.get("fx", "slash")))
 		return true
 	if aggressive:
 		var chase := _find_closest_enemy(u.pos, 5)
@@ -485,7 +569,7 @@ func _run_enemy_turns() -> void:
 				e.pos = best_p
 				_emit("enemy_move", "", {"uid": e.uid, "from": old_p, "to": best_p, "facing": e.facing})
 
-func _perform_attack(attacker: GameModels.SlimeUnit, defender: GameModels.SlimeUnit, power: float, skill_name: String) -> void:
+func _perform_attack(attacker: GameModels.SlimeUnit, defender: GameModels.SlimeUnit, power: float, skill_name: String, fx_kind: String = "slash") -> void:
 	attacker.facing = GameModels.SlimeUnit.dir_to_facing(defender.pos - attacker.pos, attacker.facing)
 	var raw: float = (float(attacker.get_effective_atk()) * power) - float(defender.get_effective_def()) * 0.5
 	var variance: int = rng.randi_range(-1, 2)
@@ -494,6 +578,7 @@ func _perform_attack(attacker: GameModels.SlimeUnit, defender: GameModels.SlimeU
 	var def_is_ally: bool = (not defender.is_king and not dungeon.current_floor.enemies.has(defender))
 	_emit("attack", "%sの%s！%sに%dダメージ" % [attacker.name, skill_name, defender.name, dmg], {
 		"attacker_uid": attacker.uid, "defender_uid": defender.uid, "damage": dmg, "pos": defender.pos,
+		"from": attacker.pos, "to": defender.pos, "fx": fx_kind,
 		"facing": attacker.facing,
 		"defender_hp": maxi(0, defender.hp), "defender_max_hp": defender.max_hp,
 		"defender_is_ally": def_is_ally, "defender_limit": defender.limit_type,

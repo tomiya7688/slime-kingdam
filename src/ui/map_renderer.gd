@@ -27,6 +27,7 @@ var visual_enemy_pos: Dictionary = {} # enemy_uid -> Vector2
 var visual_enemy_facing: Dictionary = {} # enemy_uid -> String
 var visual_enemy_alive: Dictionary = {} # enemy_uid -> bool
 var popups: Array = [] # {"pos": Vector2, "text": String, "color": Color, "life": float}
+var skill_effects: Array = [] # {"fx": String, "from": Vector2, "to": Vector2, "radius": float, "life": float, "max_life": float}
 var throw_fx: Dictionary = {} # {"from": Vector2, "to": Vector2, "color": Color, "item_id": String, "life": float}
 
 func _init(game_state: GameState, dungeon_mgr: DungeonManager, sprite_registry: DotSpriteRegistry = null) -> void:
@@ -85,6 +86,7 @@ func skip_pending_events() -> void:
 	pending_events.clear()
 	flash_positions.clear()
 	popups.clear()
+	skill_effects.clear()
 	throw_fx.clear()
 	has_visual_snapshot = false
 	anim_hint = ""
@@ -106,6 +108,14 @@ func _process(delta: float) -> void:
 			popups.remove_at(p_i)
 		dirty = true
 		p_i -= 1
+	var fx_i: int = skill_effects.size() - 1
+	while fx_i >= 0:
+		var fx: Dictionary = skill_effects[fx_i]
+		fx["life"] = float(fx["life"]) - delta
+		if float(fx["life"]) <= 0.0:
+			skill_effects.remove_at(fx_i)
+		dirty = true
+		fx_i -= 1
 	if not throw_fx.is_empty():
 		throw_fx["life"] = float(throw_fx["life"]) - delta
 		if float(throw_fx["life"]) <= 0.0:
@@ -163,6 +173,12 @@ func _apply_visual_event(ev: Dictionary) -> void:
 				visual_enemy_pos[euid] = Vector2(ev["to"])
 			if ev.has("facing"):
 				visual_enemy_facing[euid] = String(ev["facing"])
+		"skill_fx":
+			var fx_t: String = String(ev.get("fx", "royal_order"))
+			var f_pos: Vector2 = Vector2(ev.get("from", state.king.pos))
+			var t_pos: Vector2 = Vector2(ev.get("to", f_pos))
+			var rad: float = float(ev.get("radius", 2.0))
+			skill_effects.append({"fx": fx_t, "from": f_pos, "to": t_pos, "radius": rad, "life": 0.48, "max_life": 0.48})
 		"attack":
 			if ev.has("attacker_uid") and ev.has("facing"):
 				var auid: int = int(ev["attacker_uid"])
@@ -172,6 +188,9 @@ func _apply_visual_event(ev: Dictionary) -> void:
 					visual_enemy_facing[auid] = String(ev["facing"])
 			if ev.has("pos"):
 				flash_positions[ev["pos"]] = 0.26
+				var atk_fx: String = String(ev.get("fx", "slash"))
+				var from_p: Vector2 = Vector2(ev.get("from", ev["pos"]))
+				skill_effects.append({"fx": atk_fx, "from": from_p, "to": Vector2(ev["pos"]), "radius": 1.0, "life": 0.34, "max_life": 0.34})
 				popups.append({"pos": Vector2(ev["pos"]), "text": "-%d" % int(ev.get("damage", 1)), "color": Color(1.0, 0.45, 0.35), "life": 0.65})
 			if playback_speed == "FAST" and auto_pause_on_danger and bool(ev.get("defender_is_ally", false)):
 				var limit_t: String = String(ev.get("defender_limit", "UNLIMITED"))
@@ -184,7 +203,9 @@ func _apply_visual_event(ev: Dictionary) -> void:
 			if ev.has("uid") and ev.has("facing"):
 				visual_facing[int(ev["uid"])] = String(ev["facing"])
 			if ev.has("pos"):
-				popups.append({"pos": Vector2(ev["pos"]), "text": "+%d" % int(ev.get("amount", 1)), "color": Color(0.45, 1.0, 0.58), "life": 0.65})
+				skill_effects.append({"fx": "heal", "from": Vector2(ev["pos"]), "to": Vector2(ev["pos"]), "radius": 1.0, "life": 0.36, "max_life": 0.36})
+				if int(ev.get("amount", 0)) > 0:
+					popups.append({"pos": Vector2(ev["pos"]), "text": "+%d" % int(ev.get("amount", 1)), "color": Color(0.45, 1.0, 0.58), "life": 0.65})
 		"enemy_dead":
 			var de_uid: int = int(ev.get("uid", 0))
 			visual_enemy_alive[de_uid] = false
@@ -410,6 +431,41 @@ func _draw() -> void:
 	for fp in flash_positions.keys():
 		var fr := Rect2(origin + Vector2(fp) * ts, Vector2(ts, ts))
 		draw_rect(fr, Color(1.0, 0.45, 0.3, 0.42))
+
+	# 技エフェクト描画（斬撃・炎・氷・雷・闇・回復・王者の号令・王冠の閃光）
+	for fx in skill_effects:
+		var ratio: float = clampf(float(fx["life"]) / maxf(0.01, float(fx["max_life"])), 0.0, 1.0)
+		var f_pt2: Vector2 = origin + (Vector2(fx["from"]) + Vector2(0.5, 0.5)) * ts
+		var t_pt2: Vector2 = origin + (Vector2(fx["to"]) + Vector2(0.5, 0.5)) * ts
+		var rad_px: float = (float(fx["radius"]) * ts) * (1.25 - ratio * 0.55)
+		match String(fx["fx"]):
+			"slash":
+				draw_line(t_pt2 + Vector2(-12, -12), t_pt2 + Vector2(12, 12), Color(1.0, 0.96, 0.85, ratio), 3.0)
+				draw_line(t_pt2 + Vector2(12, -12), t_pt2 + Vector2(-12, 12), Color(1.0, 0.65, 0.4, ratio), 2.0)
+			"fire":
+				draw_circle(t_pt2, ts * (0.48 - ratio * 0.12), Color(1.0, 0.38, 0.12, ratio * 0.65))
+				draw_arc(t_pt2, ts * 0.55, 0, TAU, 12, Color(1.0, 0.85, 0.25, ratio), 2.5)
+			"ice":
+				var ice_poly := PackedVector2Array([
+					t_pt2 + Vector2(0, -16), t_pt2 + Vector2(10, 0),
+					t_pt2 + Vector2(0, 16), t_pt2 + Vector2(-10, 0),
+				])
+				draw_colored_polygon(ice_poly, Color(0.45, 0.90, 1.0, ratio * 0.7))
+			"thunder":
+				draw_line(f_pt2, (f_pt2 + t_pt2) * 0.5 + Vector2(6, -6), Color(1.0, 0.95, 0.25, ratio), 3.0)
+				draw_line((f_pt2 + t_pt2) * 0.5 + Vector2(6, -6), t_pt2, Color(1.0, 1.0, 0.85, ratio), 2.5)
+			"dark":
+				draw_arc(t_pt2, ts * (0.6 - ratio * 0.2), 0, TAU, 12, Color(0.65, 0.28, 0.92, ratio), 3.0)
+			"heal":
+				draw_arc(t_pt2, maxf(10.0, rad_px * 0.45), 0, TAU, 16, Color(0.35, 1.0, 0.55, ratio), 2.5)
+				draw_line(t_pt2 + Vector2(-6, -4), t_pt2 + Vector2(6, -4), Color(0.75, 1.0, 0.82, ratio), 2.5)
+				draw_line(t_pt2 + Vector2(0, -10), t_pt2 + Vector2(0, 2), Color(0.75, 1.0, 0.82, ratio), 2.5)
+			"royal_ray", "crown_flare":
+				draw_arc(t_pt2, maxf(14.0, rad_px), 0, TAU, 20, Color(1.0, 0.86, 0.22, ratio), 4.0)
+				draw_line(f_pt2, t_pt2, Color(1.0, 0.95, 0.55, ratio), 4.0)
+			"royal_order":
+				draw_arc(t_pt2, maxf(16.0, rad_px), 0, TAU, 24, Color(1.0, 0.84, 0.28, ratio), 3.5)
+				draw_arc(t_pt2, maxf(8.0, rad_px * 0.65), 0, TAU, 18, Color(0.45, 0.85, 1.0, ratio), 2.0)
 
 	# ダメージ/回復/加入ポップアップ
 	for pp in popups:

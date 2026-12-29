@@ -16,6 +16,7 @@ var speed_opt: OptionButton
 var view_opt: OptionButton
 var tactic_opt: OptionButton
 var slot_btn: Button
+var skill_opt: OptionButton
 var throw_qty_btn: Button
 var throw_btn: Button
 var throw_mode: bool = false
@@ -193,13 +194,21 @@ func _build_layout() -> void:
 	side_vbox.add_child(pad)
 
 	# アクションボタン
+	skill_opt = OptionButton.new()
+	for entry in [["技:王者の号令(攻防バフ)", "royal_order"], ["技:王冠の閃光(範囲攻撃)", "crown_flare"], ["技:慈悲の勅命(範囲回復)", "royal_mend"]]:
+		skill_opt.add_item(String(entry[0]))
+		skill_opt.set_item_metadata(skill_opt.item_count - 1, String(entry[1]))
+	side_vbox.add_child(skill_opt)
+
 	var act_grid := GridContainer.new()
 	act_grid.columns = 2
 	act_grid.add_theme_constant_override("h_separation", 4)
 	act_grid.add_theme_constant_override("v_separation", 4)
 	var b_skill := Button.new()
-	b_skill.text = "技 (F)"
-	b_skill.pressed.connect(func(): _do_action({"type": "skill"}))
+	b_skill.text = "固有技 (F)"
+	b_skill.pressed.connect(func():
+		_do_action({"type": "skill", "skill_id": String(skill_opt.get_selected_metadata())})
+	)
 	act_grid.add_child(b_skill)
 	var b_pick := Button.new()
 	b_pick.text = "拾う (G)"
@@ -346,7 +355,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_LEFT, KEY_A: _on_dir_input(Vector2i(-1, 0))
 			KEY_RIGHT, KEY_D: _on_dir_input(Vector2i(1, 0))
 			KEY_PERIOD, KEY_SPACE: _do_action({"type": "wait"})
-			KEY_F: _do_action({"type": "skill"})
+			KEY_F: _do_action({"type": "skill", "skill_id": String(skill_opt.get_selected_metadata())})
+			KEY_R:
+				skill_opt.select((skill_opt.selected + 1) % skill_opt.item_count)
+				_add_log("固有技切替: %s" % skill_opt.get_item_text(skill_opt.selected))
 			KEY_G: _do_action({"type": "pickup"})
 			KEY_T:
 				throw_mode = not throw_mode
@@ -449,6 +461,14 @@ func _refresh_hud() -> void:
 	if state.king.inventory.is_empty():
 		bag_lines.append("（なし）")
 	bag_label.text = "\n".join(bag_lines)
+	# 王様固有スキル クールダウン表示更新
+	if skill_opt != null:
+		var base_labels := {"royal_order": "技:王者の号令(攻防↑)", "crown_flare": "技:王冠の閃光(範囲)", "royal_mend": "技:慈悲の勅命(回復)"}
+		for i in range(skill_opt.item_count):
+			var sid := String(skill_opt.get_item_metadata(i))
+			var cd: int = int(state.king.skill_cooldowns.get(sid, 0))
+			var lbl: String = String(base_labels.get(sid, sid))
+			skill_opt.set_item_text(i, "%s [CD:%d]" % [lbl, cd] if cd > 0 else lbl)
 	# 戦術表示同期
 	for i in range(tactic_opt.item_count):
 		if String(tactic_opt.get_item_metadata(i)) == state.group_tactic:

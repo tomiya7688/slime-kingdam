@@ -19,6 +19,8 @@ class SlimeUnit:
 	var atk: int = 6
 	var def: int = 3
 	var debuff_turns: int = 0
+	var buff_turns: int = 0
+	var skill_cooldowns: Dictionary = {} # skill_id -> remaining turns
 	var alive: bool = true
 	var home_facility_id: String = ""
 	var home_bonus_hp: int = 0
@@ -50,10 +52,20 @@ class SlimeUnit:
 		return alive and in_party and work_facility_id == ""
 
 	func get_effective_atk() -> int:
-		return maxi(1, int(round(atk * (0.75 if debuff_turns > 0 else 1.0))))
+		var mult: float = 1.0
+		if debuff_turns > 0:
+			mult *= 0.75
+		if buff_turns > 0:
+			mult *= 1.30
+		return maxi(1, int(round(atk * mult)))
 
 	func get_effective_def() -> int:
-		return maxi(0, int(round(def * (0.75 if debuff_turns > 0 else 1.0))))
+		var mult: float = 1.0
+		if debuff_turns > 0:
+			mult *= 0.75
+		if buff_turns > 0:
+			mult *= 1.20
+		return maxi(0, int(round(def * mult)))
 
 	func get_exp_to_next() -> int:
 		return 15 + level * 12
@@ -171,6 +183,8 @@ class SlimeUnit:
 			"atk": atk,
 			"def": def,
 			"debuff_turns": debuff_turns,
+			"buff_turns": buff_turns,
+			"skill_cooldowns": skill_cooldowns.duplicate(),
 			"alive": alive,
 			"home_facility_id": home_facility_id,
 			"home_bonus_hp": home_bonus_hp,
@@ -201,6 +215,8 @@ class SlimeUnit:
 		u.atk = int(d.get("atk", 6))
 		u.def = int(d.get("def", 3))
 		u.debuff_turns = int(d.get("debuff_turns", 0))
+		u.buff_turns = int(d.get("buff_turns", 0))
+		u.skill_cooldowns = d.get("skill_cooldowns", {}).duplicate()
 		u.alive = bool(d.get("alive", true))
 		u.home_facility_id = String(d.get("home_facility_id", ""))
 		u.home_bonus_hp = int(d.get("home_bonus_hp", 0))
@@ -249,10 +265,16 @@ static func create_from_archetype(uid: int, archetype_id: String, level: int, cu
 	u.can_carry = bool(info["can_carry"])
 	u.limit_type = String(info["limit_type"])
 	u.level = lv
-	u.max_hp = int(info["base_hp"]) + (lv - 1) * (6 if for_enemy else 5)
+	# 無限に仲間を増やせる前提で、敵側を手応えあるバランスに強化（§11の数の優位は維持）
+	if for_enemy:
+		u.max_hp = int(round((int(info["base_hp"]) + (lv - 1) * 9) * 1.35))
+		u.atk = int(round((int(info["base_atk"]) + (lv - 1) * 3) * 1.25))
+		u.def = int(round((int(info["base_def"]) + (lv - 1) * 2) * 1.15))
+	else:
+		u.max_hp = int(info["base_hp"]) + (lv - 1) * 5
+		u.atk = int(info["base_atk"]) + (lv - 1) * 2
+		u.def = int(info["base_def"]) + (lv - 1) * 1
 	u.hp = u.max_hp
-	u.atk = int(info["base_atk"]) + (lv - 1) * 2
-	u.def = int(info["base_def"]) + (lv - 1) * 1
 	u.max_slots = 1 if (not for_enemy and u.can_carry) else 0
 	u.exp_reward = int(info["exp"]) + (lv - 1) * 6
 	u.gold_reward = int(info["gold"]) + (lv - 1) * 3

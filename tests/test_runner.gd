@@ -600,3 +600,52 @@ func _test_sample_dot_project_json_v2_and_facing() -> void:
 	_check(st.king.facing == "left", "6ビュー移動: 左移動でfacing=left")
 	eng.step_action({"type": "move", "dir": Vector2i(1, 0)})
 	_check(st.king.facing == "right", "6ビュー移動: 右移動でfacing=right")
+
+func _test_king_unique_skills_fx_and_balance() -> void:
+	# 敵側バランス強化確認（同じLvでも敵の耐久・火力が味方同種より高い）
+	var ally_g := GameModels.create_from_archetype(100, "green_slime", 10, "", false)
+	var enemy_g := GameModels.create_from_archetype(101, "green_slime", 10, "", true)
+	_check(enemy_g.max_hp > ally_g.max_hp and enemy_g.atk > ally_g.atk, "バランス: 敵は同Lv味方より高耐久・高火力")
+
+	# 王様固有スキル3種（王者の号令・王冠の閃光・慈悲の勅命）とクールダウン＆FXイベント検証
+	var st := GameState.new()
+	var dm := DungeonManager.new(st)
+	var eng := TurnEngine.new(st, dm, 9090)
+	var f := _make_rect_floor("king_skill_room", 1, 12, 10)
+	dm.set_custom_floor_for_test(f, Vector2i(5, 5))
+	var ally: GameModels.SlimeUnit = st.slimes[0]
+	ally.pos = Vector2i(4, 5)
+	ally.emerged = true
+	ally.hp = 1
+	st.king.hp = 10
+	var e1 := GameModels.create_from_archetype(st.alloc_uid(), "goblin", 1, "", true)
+	var e2 := GameModels.create_from_archetype(st.alloc_uid(), "goblin", 1, "", true)
+	e1.pos = Vector2i(6, 5)
+	e2.pos = Vector2i(7, 5)
+	f.enemies = [e1, e2]
+	dm.unemerged_queue.clear()
+	dm.rebuild_occ_grid()
+
+	# 1. 王者の号令（周囲バフ＋号令FX＋CD）
+	var r_order := eng.step_action({"type": "skill", "skill_id": "royal_order"})
+	var has_order_fx := false
+	for ev in r_order.get("events", []):
+		if String(ev.get("kind", "")) == "skill_fx" and String(ev.get("fx", "")) == "royal_order":
+			has_order_fx = true
+	_check(bool(r_order["ok"]) and st.king.buff_turns > 0 and ally.buff_turns > 0 and has_order_fx, "王様固有技: 王者の号令でバフ付与とFXイベント発火")
+	var r_cd := eng.step_action({"type": "skill", "skill_id": "royal_order"})
+	_check(not bool(r_cd["ok"]), "王様固有技: クールダウン中は連続発動不可")
+
+	# 2. 王冠の閃光（複数敵へ範囲王光攻撃）
+	var hp1_before: int = e1.hp
+	var hp2_before: int = e2.hp
+	var r_flare := eng.step_action({"type": "skill", "skill_id": "crown_flare"})
+	var has_flare_fx := false
+	for ev in r_flare.get("events", []):
+		if String(ev.get("kind", "")) == "skill_fx" and String(ev.get("fx", "")) == "crown_flare":
+			has_flare_fx = true
+	_check(bool(r_flare["ok"]) and (e1.hp < hp1_before or not e1.alive) and (e2.hp < hp2_before or not e2.alive) and has_flare_fx, "王様固有技: 王冠の閃光で複数敵へ範囲攻撃とFX発火")
+
+	# 3. 慈悲の勅命（王様と周囲の味方を回復）
+	var r_mend := eng.step_action({"type": "skill", "skill_id": "royal_mend"})
+	_check(bool(r_mend["ok"]) and st.king.hp > 10 and ally.hp > 1, "王様固有技: 慈悲の勅命で王様と周囲味方を回復")
