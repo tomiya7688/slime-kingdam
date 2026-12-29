@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Hyper Dot Editor (pixel-cli) を用いた強制低画素ドット絵パイプライン。
 
-最大画素数 256 (16×16) を強制し、RPGに必要な全6方向（前後左右上下）の
-dtEdチャンク付きPNGとサンプルJSON v2プロジェクトを決定論的に生成する。
+カテゴリ別・強制上限:
+- units / tiles : 16×16 (256px)
+- items         : 12×12 (144px <= 256px)
+- facilities    : 32×32 (1024px) — RPG複数マス建物用
+全274枚の dtEd チャンク付きPNGと王様6面サンプル JSON v2 を決定論的に生成する。
 """
 
 from __future__ import annotations
@@ -10,7 +13,6 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
-import os
 from pathlib import Path
 import shutil
 import struct
@@ -19,8 +21,10 @@ import sys
 import tempfile
 import zlib
 
-FORCED_MAX_SIDE = 16
-FORCED_MAX_PIXELS = 256
+UNIT_MAX_SIDE = 16
+UNIT_MAX_PIXELS = 256
+FACILITY_MAX_SIDE = 32
+FACILITY_MAX_PIXELS = 1024
 VIEWS = ("front", "back", "left", "right", "top", "bottom")
 ROOT_DIR = Path(__file__).resolve().parent.parent
 SPRITES_DIR = ROOT_DIR / "assets" / "sprites"
@@ -54,7 +58,7 @@ def shade(h: str, factor: float) -> str:
 
 def outline_of(h: str) -> str:
     r, g, b, _ = hex_to_rgba(h)
-    return rgba_to_hex((clamp8(r * 0.28 + 10), clamp8(g * 0.28 + 10), clamp8(b * 0.32 + 18), 255))
+    return rgba_to_hex((clamp8(r * 0.24 + 10), clamp8(g * 0.24 + 10), clamp8(b * 0.28 + 18), 255))
 
 
 def blend_alpha(h: str, alpha: int) -> str:
@@ -63,15 +67,17 @@ def blend_alpha(h: str, alpha: int) -> str:
 
 
 class LayerCanvas:
-    """16×16以内の強制低画素2レイヤー描画ヘルパー（pixel.paint命令へ変換）。"""
+    """強制画素数上限付き2レイヤー描画ヘルパー（pixel.paint命令へ変換）。"""
 
-    def __init__(self, w: int, h: int) -> None:
-        if w < 1 or h < 1 or w > FORCED_MAX_SIDE or h > FORCED_MAX_SIDE or w * h > FORCED_MAX_PIXELS:
+    def __init__(self, w: int, h: int, max_side: int = UNIT_MAX_SIDE, max_pixels: int = UNIT_MAX_PIXELS) -> None:
+        if w < 1 or h < 1 or w > max_side or h > max_side or w * h > max_pixels:
             raise ValueError(
-                f"強制ドット絵上限違反: {w}x{h}={w*h}px > {FORCED_MAX_PIXELS}px (辺上限{FORCED_MAX_SIDE})"
+                f"強制ドット絵上限違反: {w}x{h}={w*h}px > {max_pixels}px (辺上限{max_side})"
             )
         self.w = w
         self.h = h
+        self.max_side = max_side
+        self.max_pixels = max_pixels
         self.base: dict[tuple[int, int], str] = {}
         self.detail: dict[tuple[int, int], str] = {}
 
@@ -104,6 +110,25 @@ class LayerCanvas:
                 if dx * dx + dy * dy <= 1.0:
                     self.put(layer, x, y, color)
 
+    def line(self, layer: str, x0: int, y0: int, x1: int, y1: int, color: str) -> None:
+        dx = abs(x1 - x0)
+        dy = abs(y1 - y0)
+        sx = 1 if x0 < x1 else -1
+        sy = 1 if y0 < y1 else -1
+        err = dx - dy
+        x, y = x0, y0
+        while True:
+            self.put(layer, x, y, color)
+            if x == x1 and y == y1:
+                break
+            e2 = 2 * err
+            if e2 > -dy:
+                err -= dy
+                x += sx
+            if e2 < dx:
+                err += dx
+                y += sy
+
     def auto_outline(self, layer: str, outline_col: str) -> None:
         src = self.base if layer == "base" else self.detail
         add: list[tuple[int, int]] = []
@@ -116,6 +141,12 @@ class LayerCanvas:
         for x, y in add:
             self.put(layer, x, y, outline_col)
 
+    def draw_rows(self, layer: str, rows: list[str], pal: dict[str, str], ox: int = 0, oy: int = 0) -> None:
+        for y, row in enumerate(rows):
+            for x, ch in enumerate(row):
+                if ch in pal:
+                    self.put(layer, ox + x, oy + y, pal[ch])
+
     def to_batch_ops(self) -> list[dict]:
         ops: list[dict] = []
         for (x, y), col in sorted(self.base.items(), key=lambda kv: (kv[0][1], kv[0][0])):
@@ -127,7 +158,8 @@ class LayerCanvas:
 
 
 # ---------------------------------------------------------------------------
-# スライム＆モンスター 19種 × 6面ビュー（16×16）
+# スライム＆モンスター 19種 × 6面ビュー（16×16 = 256px）
+# しずく型・ぷるぷるツヤ・広い底面・低め配置の可愛い目で「スライムらしさ」を強化
 # ---------------------------------------------------------------------------
 
 COLOR_PAL = {
@@ -159,83 +191,176 @@ SLIME_UNITS = [
 
 NON_SLIME_UNITS = ["goblin", "cave_bat", "orc_warrior", "stone_golem", "flame_drake", "abyss_lord"]
 
+# しずく型・釣鐘型スライム基本マスク（16x16）
+# O=輪郭, H=明色ハイライト, W=白ツヤ, M=メイン色, D=影色, E=目, e=目ハイライト, C=頬, S=接地影
+SLIME_FRONT = [
+    "................",
+    "................",
+    "................",
+    "................",
+    ".......OO.......",
+    "......OHHO......",
+    ".....OWHMMO.....",
+    "....OWHMMMMO....",
+    "...OHMMMMMMMO...",
+    "..OHMMMMMMMMMO..",
+    "..OMMEeMMMeEMO..",
+    "..OMCEEMMMECMO..",
+    "..OMMMDDDDDMMO..",
+    "...ODDDDDDDDO...",
+    "....SSSSSSSS....",
+    "................",
+]
+
+SLIME_BACK = [
+    "................",
+    "................",
+    "................",
+    "................",
+    ".......OO.......",
+    "......OHHO......",
+    ".....OHMMMO.....",
+    "....OHMMMDMO....",
+    "...OMMMMMDDMO...",
+    "..OMMMMMMDDDMO..",
+    "..OMMMMMDDDDMO..",
+    "..OMMMMDDDDDMO..",
+    "..ODDDDDDDDDDO..",
+    "...ODDDDDDDDO...",
+    "....SSSSSSSS....",
+    "................",
+]
+
+SLIME_LEFT = [
+    "................",
+    "................",
+    "................",
+    "................",
+    "......OO........",
+    ".....OHHO.......",
+    "....OWHMMO......",
+    "...OHMMMMMO.....",
+    "..OHMMMMMMMO....",
+    "..OMMMMMMMMOO...",
+    "..OMEeMMMMMMO...",
+    "..OMCEEMMDDDO...",
+    "..OMMMDDDDDDO...",
+    "...ODDDDDDDO....",
+    "....SSSSSSS.....",
+    "................",
+]
+
+SLIME_RIGHT = [
+    "................",
+    "................",
+    "................",
+    "................",
+    "........OO......",
+    ".......OHHO.....",
+    "......OWHMMO....",
+    ".....OWHMMMMO...",
+    "....OHMMMMMMMO..",
+    "...OOMMMMMMMMMO.",
+    "...OMMMMMMMeEMO.",
+    "...ODDDMMMEECMO.",
+    "...ODDDDDDDMMMO.",
+    "....ODDDDDDDDO..",
+    ".....SSSSSSS....",
+    "................",
+]
+
+SLIME_TOP = [
+    "................",
+    "................",
+    ".....OOOOOO.....",
+    "...OOHHHHHHOO...",
+    "..OHHWWMMMMMMO..",
+    "..OHWMMMMMMMDMO.",
+    ".OHMMMMMMMMMDDMO",
+    ".OHMMMMMMMMDDDMO",
+    ".OMMMMMMMMMDDDMO",
+    ".OMMMMMMMMDDDDMO",
+    "..OMMMMMMDDDDMO.",
+    "..OMMMMDDDDDMO..",
+    "...ODDDDDDDDO...",
+    ".....OOOOOO.....",
+    "................",
+    "................",
+]
+
+SLIME_BOTTOM = [
+    "................",
+    "................",
+    ".....OOOOOO.....",
+    "...OODDDDDDOO...",
+    "..ODMMMMMMMMDO..",
+    ".ODMMDDDDDDMMDO.",
+    ".ODMDDSSSSDDMDO.",
+    ".ODMDDSSSSDDMDO.",
+    ".ODMDDSSSSDDMDO.",
+    ".ODMMDDDDDDMMDO.",
+    "..ODMMMMMMMMDO..",
+    "...OODDDDDDOO...",
+    ".....OOOOOO.....",
+    "................",
+    "................",
+    "................",
+]
+
 
 def draw_slime_body(c: LayerCanvas, view: str, main_hex: str, species: str) -> None:
-    hi = shade(main_hex, 1.55)
+    hi = shade(main_hex, 1.52)
     mid = main_hex
-    dk = shade(main_hex, 0.72)
+    dk = shade(main_hex, 0.70)
     ol = outline_of(main_hex)
-    eye = "#111622FF"
-    eye_hi = "#FFFFFFFF"
-    cheek = shade(main_hex, 1.25)
-
-    # ベース形状（方向ごとにシルエット・陰影・目を描き分け）
-    if view == "top":
-        c.ellipse("base", 7.5, 7.5, 5.2, 4.9, mid)
-        c.ellipse("base", 6.5, 6.2, 3.1, 2.7, hi)
-        c.ellipse("base", 8.8, 9.2, 2.5, 2.1, dk)
-        c.put("base", 5, 4, "#FFFFFFFF")
-        c.put("base", 6, 4, "#FFFFFFFF")
-        c.auto_outline("base", ol)
-    elif view == "bottom":
-        c.ellipse("base", 7.5, 7.8, 5.3, 4.6, dk)
-        c.ellipse("base", 7.5, 7.8, 3.9, 3.2, blend_alpha(mid, 230))
-        c.ellipse("base", 7.5, 7.8, 2.1, 1.6, blend_alpha(ol, 180))
-        c.put("base", 5, 6, mid)
-        c.put("base", 9, 9, shade(main_hex, 0.55))
-        c.auto_outline("base", ol)
-    elif view in ("front", "back"):
-        c.ellipse("base", 7.5, 10.1, 5.2, 3.8, mid)
-        c.rect("base", 3, 10, 12, 13, mid)
-        c.ellipse("base", 6.2, 8.6, 2.8, 2.0, hi)
-        c.rect("base", 3, 12, 12, 13, dk)
-        c.put("base", 5, 7, "#FFFFFFFF")
-        c.put("base", 6, 7, hi)
-        # 接地影ライン
-        c.rect("base", 4, 14, 11, 14, blend_alpha(ol, 110))
-        c.auto_outline("base", ol)
-        if view == "front":
-            c.rect("base", 5, 10, 5, 11, eye)
-            c.rect("base", 10, 10, 10, 11, eye)
-            c.put("base", 5, 10, eye_hi)
-            c.put("base", 10, 10, eye_hi)
-            c.put("base", 4, 11, cheek)
-            c.put("base", 11, 11, cheek)
-        else:
-            # 背面は目を見せず、背中の縦ハイライトと陰影帯を描く
-            c.rect("base", 6, 8, 9, 10, dk)
-            c.put("base", 7, 7, hi)
-    else:
-        # left / right 横顔（非対称なぷるぷる尾付き、左上光源は維持）
-        flip = view == "right"
-        head_x = 9 if flip else 6
-        tail_x = 3 if flip else 12
-        c.ellipse("base", 7.8 if flip else 7.2, 10.2, 4.7, 3.6, mid)
-        c.rect("base", 4 if flip else 3, 10, 12 if flip else 11, 13, mid)
-        c.put("base", tail_x, 12, dk)
-        c.put("base", tail_x + (-1 if flip else 1), 11, mid)
-        c.ellipse("base", 6.2, 8.7, 2.3, 1.7, hi)
-        c.rect("base", 4 if flip else 3, 12, 12 if flip else 11, 13, dk)
-        c.put("base", 5, 7, "#FFFFFFFF")
-        c.rect("base", 4, 14, 11, 14, blend_alpha(ol, 110))
-        c.auto_outline("base", ol)
-        ex = 10 if flip else 5
-        c.rect("base", ex, 10, ex, 11, eye)
-        c.put("base", ex, 10, eye_hi)
-        c.put("base", ex + (1 if not flip else -1), 11, cheek)
+    pal = {
+        "O": ol,
+        "H": hi,
+        "W": "#FFFFFFEE",
+        "M": mid,
+        "D": dk,
+        "E": "#121624FF",
+        "e": "#FFFFFFFF",
+        "C": shade(main_hex, 1.32) if main_hex != COLOR_PAL["red"] else "#FF9EA8FF",
+        "S": blend_alpha(ol, 105),
+    }
+    grid_map = {
+        "front": SLIME_FRONT,
+        "back": SLIME_BACK,
+        "left": SLIME_LEFT,
+        "right": SLIME_RIGHT,
+        "top": SLIME_TOP,
+        "bottom": SLIME_BOTTOM,
+    }
+    # もし e の色位置で黒目が潰れないよう可愛い縦2px黒目に調整
+    c.draw_rows("base", grid_map[view], pal)
+    if view == "front":
+        # くっきり丸い2つの黒目＋小さな白ハイライト＋ほんのり口元
+        c.rect("base", 5, 10, 5, 11, pal["E"])
+        c.rect("base", 10, 10, 10, 11, pal["E"])
+        c.put("base", 5, 10, "#FFFFFFFF")
+        c.put("base", 10, 10, "#FFFFFFFF")
+        c.put("base", 7, 12, ol)
+        c.put("base", 8, 12, ol)
+    elif view == "left":
+        c.rect("base", 4, 10, 4, 11, pal["E"])
+        c.put("base", 4, 10, "#FFFFFFFF")
+        c.put("base", 6, 11, pal["C"])
+    elif view == "right":
+        c.rect("base", 11, 10, 11, 11, pal["E"])
+        c.put("base", 11, 10, "#FFFFFFFF")
+        c.put("base", 9, 11, pal["C"])
 
     if species == "metal":
-        # 金属光沢クローム反射バンド
         if view == "top":
-            c.rect("detail", 4, 6, 11, 6, "#FFFFFFDD")
-            c.rect("detail", 5, 9, 10, 9, "#708098FF")
+            c.rect("detail", 4, 5, 10, 5, "#FFFFFFEE")
+            c.rect("detail", 5, 9, 10, 9, "#6D7E96FF")
         elif view == "bottom":
-            c.ellipse("detail", 7.5, 7.8, 2.8, 2.2, "#DDE6F2AA")
+            c.ellipse("detail", 7.5, 7.2, 2.8, 2.2, "#DDE6F2AA")
         else:
-            c.rect("detail", 5, 8, 9, 8, "#FFFFFFFF")
-            c.rect("detail", 6, 11, 10, 11, "#6C7A90FF")
+            c.rect("detail", 5, 7, 9, 7, "#FFFFFFFF")
+            c.rect("detail", 6, 12, 10, 12, "#6A7890FF")
     elif species == "prism":
-        # 多面体カットと虹色プリズム核
         rainbow = ("#FF6B6BFF", "#FFD93DFF", "#6BCB77FF", "#4D96FFFF")
         if view in ("top", "bottom"):
             for i, col in enumerate(rainbow):
@@ -249,89 +374,89 @@ def draw_slime_body(c: LayerCanvas, view: str, main_hex: str, species: str) -> N
 
 def draw_slime_accessory(c: LayerCanvas, view: str, species: str, main_hex: str) -> None:
     if species == "king":
-        g1, g2, g3, gem = "#FFF199FF", "#FFCF40FF", "#B57810FF", "#E83048FF"
+        # しずくの頂点にチョコンと乗る3本爪の金王冠
+        g1, g2, g3, gem = "#FFF39EFF", "#FFCF40FF", "#B57810FF", "#EE3048FF"
         if view == "front":
-            c.rect("detail", 4, 5, 11, 6, g2)
-            c.rect("detail", 4, 6, 11, 6, g3)
-            for px in (4, 7, 8, 11):
-                c.put("detail", px, 3, g1)
-                c.put("detail", px, 4, g2)
-            c.put("detail", 7, 2, g1)
-            c.put("detail", 8, 2, g1)
-            c.put("detail", 7, 5, gem)
-            c.put("detail", 8, 5, gem)
-            c.auto_outline("detail", "#5C3A05FF")
+            c.rect("detail", 5, 4, 10, 5, g2)
+            c.rect("detail", 5, 5, 10, 5, g3)
+            c.put("detail", 5, 2, g1)
+            c.put("detail", 5, 3, g2)
+            c.put("detail", 7, 1, g1)
+            c.put("detail", 8, 1, g1)
+            c.put("detail", 7, 2, g2)
+            c.put("detail", 8, 2, g2)
+            c.put("detail", 10, 2, g1)
+            c.put("detail", 10, 3, g2)
+            c.put("detail", 7, 4, gem)
+            c.put("detail", 8, 4, gem)
+            c.auto_outline("detail", "#5A3804FF")
         elif view == "back":
-            c.rect("detail", 4, 5, 11, 6, g3)
-            c.rect("detail", 5, 4, 10, 4, g2)
-            for px in (4, 7, 8, 11):
-                c.put("detail", px, 3, g2)
+            c.rect("detail", 5, 4, 10, 5, g3)
+            c.put("detail", 5, 2, g2)
+            c.put("detail", 7, 2, g2)
+            c.put("detail", 8, 2, g2)
+            c.put("detail", 10, 2, g2)
+            c.rect("detail", 5, 3, 10, 3, g2)
             c.auto_outline("detail", "#4A2E04FF")
         elif view in ("left", "right"):
             flip = view == "right"
-            sx = 5 if flip else 4
-            c.rect("detail", sx, 5, sx + 6, 6, g2)
-            c.put("detail", sx + (5 if flip else 1), 3, g1)
-            c.put("detail", sx + 3, 2, g1)
-            c.put("detail", sx + 3, 4, g2)
-            c.put("detail", sx + (1 if flip else 5), 3, g2)
-            c.put("detail", sx + (5 if flip else 1), 5, gem)
-            c.auto_outline("detail", "#5C3A05FF")
+            sx = 6 if flip else 4
+            c.rect("detail", sx, 4, sx + 5, 5, g2)
+            c.put("detail", sx + (4 if flip else 1), 2, g1)
+            c.put("detail", sx + 2, 1, g1)
+            c.put("detail", sx + 2, 3, g2)
+            c.put("detail", sx + (0 if flip else 5), 2, g2)
+            c.put("detail", sx + (4 if flip else 1), 4, gem)
+            c.auto_outline("detail", "#5A3804FF")
         elif view == "top":
-            c.box_outline("detail", 5, 5, 10, 10, g2)
-            c.put("detail", 5, 5, g1)
-            c.put("detail", 10, 5, g1)
-            c.put("detail", 5, 10, g3)
-            c.put("detail", 10, 10, g3)
-            c.put("detail", 7, 4, gem)
-            c.put("detail", 8, 4, gem)
-            c.auto_outline("detail", "#5C3A05FF")
+            c.box_outline("detail", 5, 4, 10, 9, g2)
+            c.put("detail", 5, 4, g1)
+            c.put("detail", 10, 4, g1)
+            c.put("detail", 5, 9, g3)
+            c.put("detail", 10, 9, g3)
+            c.put("detail", 7, 3, gem)
+            c.put("detail", 8, 3, gem)
+            c.auto_outline("detail", "#5A3804FF")
         else:
-            # bottom: 裏側に王冠の縁だけ小さく覗く
-            c.rect("detail", 5, 2, 10, 2, blend_alpha(g3, 180))
-            c.put("detail", 7, 1, blend_alpha(g2, 170))
-            c.put("detail", 8, 1, blend_alpha(g2, 170))
+            c.rect("detail", 5, 1, 10, 1, blend_alpha(g3, 190))
 
     elif species == "normal":
-        # 頭頂の若葉
-        lg, dg = "#7DF060FF", "#2A8234FF"
+        # 小さな可愛い若葉（スライムのしずく頂点を隠さない）
+        lg, dg = "#8AF566FF", "#2D8A38FF"
         if view in ("front", "back"):
-            c.rect("detail", 7, 5, 7, 6, dg)
-            c.put("detail", 6, 4, lg)
-            c.put("detail", 5, 4, lg)
-            c.put("detail", 8, 4 if view == "front" else 3, lg)
-            c.put("detail", 9, 3 if view == "front" else 4, dg)
+            c.put("detail", 7, 4, dg)
+            c.put("detail", 6, 3, lg)
+            c.put("detail", 5, 3, lg)
+            c.put("detail", 8, 3, lg)
+            c.put("detail", 9, 2, dg)
         elif view in ("left", "right"):
             dx = -1 if view == "left" else 1
-            c.put("detail", 7, 5, dg)
-            c.put("detail", 7 + dx, 4, lg)
-            c.put("detail", 7 + dx * 2, 3, lg)
-            c.put("detail", 7 - dx, 4, dg)
+            c.put("detail", 7, 4, dg)
+            c.put("detail", 7 + dx, 3, lg)
+            c.put("detail", 7 + dx * 2, 2, lg)
         elif view == "top":
-            c.ellipse("detail", 5.8, 6.2, 1.5, 1.0, lg)
-            c.ellipse("detail", 9.2, 7.6, 1.5, 1.0, dg)
-            c.put("detail", 7, 7, "#1F5E27FF")
+            c.put("detail", 6, 5, lg)
+            c.put("detail", 5, 5, lg)
+            c.put("detail", 9, 6, dg)
+            c.put("detail", 7, 6, "#1F5E27FF")
 
     elif species == "carrier":
-        # 運搬木枠・ベルト
         wood, wdk, strap = "#C98D52FF", "#7D4E23FF", "#F0CF68FF"
         if view == "front":
-            c.rect("detail", 3, 11, 3, 12, wdk)
-            c.rect("detail", 12, 11, 12, 12, wdk)
-            c.rect("detail", 4, 12, 11, 12, strap)
-            c.rect("detail", 7, 12, 8, 12, "#FFEFA0FF")
+            c.rect("detail", 3, 11, 12, 11, strap)
+            c.rect("detail", 7, 11, 8, 11, "#FFEFA0FF")
         elif view == "back":
             c.rect("detail", 4, 7, 11, 12, wood)
             c.box_outline("detail", 4, 7, 11, 12, wdk)
             c.rect("detail", 4, 9, 11, 9, strap)
         elif view == "left":
-            c.rect("detail", 10, 7, 13, 12, wood)
-            c.box_outline("detail", 10, 7, 13, 12, wdk)
-            c.rect("detail", 6, 11, 10, 11, strap)
+            c.rect("detail", 11, 7, 14, 12, wood)
+            c.box_outline("detail", 11, 7, 14, 12, wdk)
+            c.rect("detail", 6, 11, 11, 11, strap)
         elif view == "right":
-            c.rect("detail", 2, 7, 5, 12, wood)
-            c.box_outline("detail", 2, 7, 5, 12, wdk)
-            c.rect("detail", 5, 11, 9, 11, strap)
+            c.rect("detail", 1, 7, 4, 12, wood)
+            c.box_outline("detail", 1, 7, 4, 12, wdk)
+            c.rect("detail", 4, 11, 9, 11, strap)
         elif view == "top":
             c.rect("detail", 4, 9, 11, 12, wood)
             c.box_outline("detail", 4, 9, 11, 12, wdk)
@@ -340,33 +465,32 @@ def draw_slime_accessory(c: LayerCanvas, view: str, species: str, main_hex: str)
             c.put("detail", 7, 6, strap)
 
     elif species == "warrior":
-        # 騎士バイザー兜＋剣＆盾
-        helm, blade, shield = "#D8E0EAFF", "#A8C8F5FF", "#C94A38FF"
+        helm, blade, shield = "#DDE5F0FF", "#A8C8F5FF", "#C94A38FF"
         if view == "front":
-            c.rect("detail", 4, 6, 11, 7, helm)
-            c.rect("detail", 7, 3, 8, 5, "#FF7A38FF")
+            c.rect("detail", 5, 5, 10, 6, helm)
+            c.rect("detail", 7, 2, 8, 4, "#FF7A38FF")
             c.rect("detail", 13, 6, 13, 12, blade)
             c.put("detail", 13, 11, "#D49B38FF")
             c.rect("detail", 1, 9, 3, 13, shield)
             c.put("detail", 2, 11, "#FFE37AFF")
         elif view == "back":
-            c.rect("detail", 4, 6, 11, 8, "#8A95A5FF")
-            c.rect("detail", 7, 3, 8, 6, "#CC4A20FF")
+            c.rect("detail", 5, 5, 10, 7, "#8A95A5FF")
+            c.rect("detail", 7, 2, 8, 5, "#CC4A20FF")
             c.rect("detail", 2, 6, 2, 12, blade)
             c.rect("detail", 12, 9, 14, 13, shield)
         elif view == "left":
-            c.rect("detail", 3, 6, 9, 7, helm)
-            c.rect("detail", 6, 3, 8, 5, "#FF7A38FF")
+            c.rect("detail", 4, 5, 9, 6, helm)
+            c.rect("detail", 6, 2, 8, 4, "#FF7A38FF")
             c.rect("detail", 1, 7, 2, 12, blade)
             c.rect("detail", 9, 9, 11, 13, shield)
         elif view == "right":
-            c.rect("detail", 6, 6, 12, 7, helm)
-            c.rect("detail", 7, 3, 9, 5, "#FF7A38FF")
+            c.rect("detail", 6, 5, 11, 6, helm)
+            c.rect("detail", 7, 2, 9, 4, "#FF7A38FF")
             c.rect("detail", 13, 7, 14, 12, blade)
             c.rect("detail", 4, 9, 6, 13, shield)
         elif view == "top":
-            c.ellipse("detail", 7.5, 7.5, 3.0, 2.2, helm)
-            c.rect("detail", 7, 4, 8, 10, "#FF7A38FF")
+            c.ellipse("detail", 7.5, 7.2, 2.8, 2.0, helm)
+            c.rect("detail", 7, 4, 8, 9, "#FF7A38FF")
             c.rect("detail", 13, 6, 14, 10, blade)
             c.rect("detail", 1, 7, 2, 11, shield)
         else:
@@ -374,45 +498,44 @@ def draw_slime_accessory(c: LayerCanvas, view: str, species: str, main_hex: str)
             c.rect("detail", 2, 7, 3, 9, shield)
 
     elif species == "mage":
-        # とんがり魔導帽（色に合わせて雷・氷・闇）
-        hat = shade(main_hex, 0.55)
-        brim = shade(main_hex, 1.35)
+        hat = shade(main_hex, 0.56)
+        brim = shade(main_hex, 1.32)
         if view in ("front", "back"):
-            c.rect("detail", 3, 6, 12, 6, brim)
+            c.rect("detail", 4, 6, 11, 6, brim)
             c.rect("detail", 5, 4, 10, 5, hat)
             c.rect("detail", 6, 2, 9, 3, hat)
             c.put("detail", 8, 1, brim)
         elif view in ("left", "right"):
             tip = 10 if view == "left" else 5
-            c.rect("detail", 3, 6, 12, 6, brim)
+            c.rect("detail", 4, 6, 11, 6, brim)
             c.rect("detail", 5, 4, 10, 5, hat)
             c.put("detail", tip - 1 if view == "left" else tip + 1, 3, hat)
             c.put("detail", tip, 2, brim)
         elif view == "top":
-            c.ellipse("detail", 7.5, 7.5, 5.2, 5.0, hat)
-            c.ellipse("detail", 7.5, 7.5, 3.0, 2.8, brim)
+            c.ellipse("detail", 7.5, 7.5, 4.9, 4.7, hat)
+            c.ellipse("detail", 7.5, 7.5, 2.8, 2.6, brim)
             c.put("detail", 7, 7, "#FFFFFFFF")
         else:
-            c.ellipse("detail", 7.5, 7.8, 5.6, 4.9, blend_alpha(brim, 140))
+            c.ellipse("detail", 7.5, 7.4, 5.4, 4.6, blend_alpha(brim, 140))
 
     elif species == "healer":
         halo = "#FFF380FF"
         cross = "#45D878FF"
         if view in ("front", "back"):
-            c.rect("detail", 5, 3, 10, 3, halo)
-            c.put("detail", 4, 4, halo)
-            c.put("detail", 11, 4, halo)
+            c.rect("detail", 5, 2, 10, 2, halo)
+            c.put("detail", 4, 3, halo)
+            c.put("detail", 11, 3, halo)
             if view == "front":
                 c.rect("detail", 7, 7, 8, 9, cross)
                 c.rect("detail", 6, 8, 9, 8, cross)
         elif view in ("left", "right"):
-            c.rect("detail", 5, 3, 10, 3, halo)
-            c.put("detail", 4, 4, halo)
-            c.put("detail", 11, 4, halo)
+            c.rect("detail", 5, 2, 10, 2, halo)
+            c.put("detail", 4, 3, halo)
+            c.put("detail", 11, 3, halo)
         elif view == "top":
-            c.box_outline("detail", 5, 5, 10, 10, halo)
-            c.rect("detail", 7, 6, 8, 9, cross)
-            c.rect("detail", 6, 7, 9, 8, cross)
+            c.box_outline("detail", 5, 4, 10, 9, halo)
+            c.rect("detail", 7, 5, 8, 8, cross)
+            c.rect("detail", 6, 6, 9, 7, cross)
         else:
             c.rect("detail", 7, 6, 8, 9, cross)
             c.rect("detail", 6, 7, 9, 8, cross)
@@ -421,33 +544,32 @@ def draw_slime_accessory(c: LayerCanvas, view: str, species: str, main_hex: str)
         cape, cape_dk = "#C93040FF", "#7D1A28FF"
         circlet = "#FFE170FF" if main_hex == COLOR_PAL["gold"] else "#A0F0FFFF"
         if view == "front":
-            c.rect("detail", 4, 6, 11, 6, circlet)
-            c.put("detail", 3, 5, circlet)
-            c.put("detail", 12, 5, circlet)
+            c.rect("detail", 5, 5, 10, 5, circlet)
+            c.put("detail", 4, 4, circlet)
+            c.put("detail", 11, 4, circlet)
             c.rect("detail", 2, 10, 2, 13, cape)
             c.rect("detail", 13, 10, 13, 13, cape)
         elif view == "back":
             c.rect("detail", 3, 8, 12, 13, cape)
             c.rect("detail", 3, 12, 12, 13, cape_dk)
-            c.rect("detail", 4, 6, 11, 6, circlet)
+            c.rect("detail", 5, 5, 10, 5, circlet)
         elif view == "left":
-            c.rect("detail", 9, 8, 13, 13, cape)
-            c.rect("detail", 4, 6, 10, 6, circlet)
+            c.rect("detail", 10, 8, 13, 13, cape)
+            c.rect("detail", 4, 5, 10, 5, circlet)
         elif view == "right":
-            c.rect("detail", 2, 8, 6, 13, cape)
-            c.rect("detail", 5, 6, 11, 6, circlet)
+            c.rect("detail", 2, 8, 5, 13, cape)
+            c.rect("detail", 5, 5, 11, 5, circlet)
         elif view == "top":
             c.rect("detail", 4, 9, 11, 13, cape)
-            c.box_outline("detail", 5, 5, 10, 8, circlet)
+            c.box_outline("detail", 5, 4, 10, 7, circlet)
         else:
             c.rect("detail", 4, 11, 11, 12, cape_dk)
 
     elif species == "prism":
-        # 頭頂の結晶尖頭
         if view in ("front", "back", "left", "right"):
-            c.put("detail", 7, 3, "#A8F5FFFF")
-            c.put("detail", 8, 3, "#FFA8F5FF")
-            c.rect("detail", 6, 4, 9, 5, "#FFFFFFFF")
+            c.put("detail", 7, 2, "#A8F5FFFF")
+            c.put("detail", 8, 2, "#FFA8F5FF")
+            c.rect("detail", 6, 3, 9, 4, "#FFFFFFFF")
         elif view == "top":
             c.rect("detail", 6, 6, 9, 9, "#FFFFFFFF")
             c.put("detail", 7, 7, "#80F5FFFF")
@@ -602,7 +724,6 @@ def draw_non_slime(c: LayerCanvas, unit_id: str, view: str) -> None:
             c.rect("detail", 6, 5, 9, 10, belly)
 
     else:
-        # abyss_lord
         body, cape, crown, eye, ol = "#2E2540FF", "#541A5EFF", "#C98CFF", "#FF40B8FF", "#0E0A16FF"
         if view in ("front", "back"):
             c.rect("base", 4, 3, 11, 8, body)
@@ -632,170 +753,472 @@ def draw_non_slime(c: LayerCanvas, unit_id: str, view: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# アイテム 14種 × 6面ビュー（12×12 = 144px <= 256px）
+# アイテム 14種 × 6面ビュー（12×12 = 144px）— 一目で判別できるシルエット設計
 # ---------------------------------------------------------------------------
 
 ITEMS_META = {
-    "seed": ("#A8D86BFF", "seed"),
-    "herb": ("#55DF7BFF", "herb"),
+    "seed": ("#D4A44EFF", "seed"),
+    "herb": ("#45D860FF", "herb"),
     "branch": ("#B98552FF", "branch"),
     "stone": ("#9CA6B2FF", "stone"),
-    "iron_ore": ("#7B8CA3FF", "ore"),
+    "iron_ore": ("#7B8CA3FF", "iron_ore"),
     "ice_crystal": ("#7DE2FFFF", "crystal"),
-    "fire_ore": ("#FF7A48FF", "ore"),
+    "fire_ore": ("#FF6A38FF", "fire_ore"),
     "big_log": ("#8A562CFF", "log"),
     "magic_crystal": ("#C97AFFFF", "crystal"),
     "royal_crest": ("#FFD85AFF", "crest"),
     "catalyst": ("#44E2D3FF", "flask"),
     "magic_alloy": ("#F4A2FFFF", "ingot"),
-    "elixir_drop": ("#80FFEAFF", "drop"),
-    "return_crystal": ("#6BE8FFFF", "crystal"),
+    "elixir_drop": ("#6BFFEAFF", "drop"),
+    "return_crystal": ("#6BE8FFFF", "warp"),
 }
+
+HERB_FRONT = [
+    ".....GG.....",
+    "....GLLG....",
+    ".GG.GLDG.GG.",
+    "GLLG.DD.GLLG",
+    ".GLDGDDGDLG.",
+    "..GDDDDDDG..",
+    "....GDDG....",
+    ".....DG.....",
+    ".....DG.....",
+    "....GDD.....",
+    "....DD......",
+    "............",
+]
+
+HERB_BACK = [
+    ".....GG.....",
+    "....GDDG....",
+    ".GG.GDDG.GG.",
+    "GDDG.DD.GLDG",
+    ".GDDGDDGDDG.",
+    "..GDDDDDDG..",
+    "....GDDG....",
+    ".....DG.....",
+    ".....DG.....",
+    ".....DDG....",
+    "......DD....",
+    "............",
+]
+
+HERB_SIDE = [
+    "......GG....",
+    ".....GLLG...",
+    "...GGGLDG...",
+    "..GLLGDD....",
+    "...GDGDG.GG.",
+    "....GDDGGLDG",
+    ".....DGDDDDG",
+    ".....DG..GG.",
+    ".....DG.....",
+    "....GDD.....",
+    "....DD......",
+    "............",
+]
+
+HERB_TOP = [
+    "....GGGG....",
+    "...GLLLLG...",
+    ".GG.GLLG.GG.",
+    "GLLGGDDGGLLG",
+    "GLDGDDDDGDLG",
+    ".GG.DXXD.GG.",
+    "....GDDG....",
+    "...GLLLLG...",
+    "...GLLDLG...",
+    "....GDDG....",
+    ".....GG.....",
+    "............",
+]
+
+SEED_FRONT = [
+    "............",
+    ".....GG.....",
+    "....GLLG....",
+    "...GLLMMG...",
+    "...GLMMDG...",
+    "..GMMMDMDG..",
+    "..GMMDDDDG..",
+    "..GMDDDDDG..",
+    "...GDDDDG...",
+    "....GGGG....",
+    "............",
+    "............",
+]
+
+BRANCH_FRONT = [
+    "........GG..",
+    ".......GLG..",
+    "..B...B.G...",
+    ".BLB.BLB....",
+    "..BBBBLB....",
+    "...BBLBB....",
+    "....BBDB....",
+    "...BBDB.....",
+    "..BBDB......",
+    ".BBDB.......",
+    "..BB........",
+    "............",
+]
 
 
 def draw_item(c: LayerCanvas, item_id: str, view: str) -> None:
     col, shape = ITEMS_META[item_id]
-    hi, dk, ol = shade(col, 1.45), shade(col, 0.7), outline_of(col)
-    if shape == "seed":
-        c.ellipse("base", 5.5, 6.0 if view != "top" else 5.5, 2.5 if view not in ("left", "right") else 2.0, 2.8, col)
-        c.put("base", 5, 4, hi)
-        if view == "back":
-            c.put("base", 6, 7, dk)
-    elif shape == "herb":
-        c.rect("base", 5, 5, 6, 9, dk)
-        c.ellipse("base", 3.5, 4.5, 1.8, 1.4, col)
-        c.ellipse("base", 7.8, 4.5 if view != "right" else 3.5, 1.8, 1.4, hi)
-    elif shape == "branch":
-        if view in ("top", "bottom"):
-            c.rect("base", 2, 5, 9, 6, col)
-        elif view in ("left", "right"):
-            c.rect("base", 4, 2, 6, 9, col)
-        else:
-            for i in range(7):
-                c.put("base", 2 + i, 9 - i, col)
-                c.put("base", 3 + i, 9 - i, dk)
-    elif shape == "stone":
-        c.ellipse("base", 5.5, 6.0, 3.6, 2.9 if view != "top" else 3.6, col)
-        c.put("base", 4, 4, hi)
-        c.rect("base", 4, 7, 7, 8, dk)
-    elif shape == "ore":
-        c.rect("base", 3, 4, 8, 8, dk)
-        c.put("detail", 4, 4, hi)
-        c.put("detail", 7, 5, col)
-        c.put("detail", 5, 7, hi)
-        if view == "back":
-            c.put("detail", 6, 6, dk)
-    elif shape == "crystal":
-        c.rect("base", 4, 3, 7, 8, col)
-        c.rect("base", 5, 1, 6, 2, hi)
-        c.rect("base", 5, 9, 6, 10, dk)
+    hi, dk, ol = shade(col, 1.48), shade(col, 0.65), outline_of(col)
+
+    if shape == "herb":
+        # 曲がった茎＋3枚の尖り葉＋中央の葉脈で一目で薬草と分かる！
+        pal = {
+            "G": "#1A5226FF",
+            "L": "#78F570FF",
+            "D": "#2DA846FF",
+            "X": "#133B1BFF",
+        }
         if view == "front":
-            c.put("detail", 5, 4, "#FFFFFFFF")
+            c.draw_rows("base", HERB_FRONT, pal)
+        elif view == "back":
+            c.draw_rows("base", HERB_BACK, pal)
+        elif view == "left":
+            c.draw_rows("base", HERB_SIDE, pal)
+        elif view == "right":
+            c.draw_rows("base", [r[::-1] for r in HERB_SIDE], pal)
         elif view == "top":
-            c.rect("base", 4, 4, 7, 7, hi)
-            c.put("detail", 5, 5, "#FFFFFFFF")
-    elif shape == "log":
-        if view in ("left", "right"):
-            c.ellipse("base", 5.5, 6.0, 3.6, 3.6, col)
-            c.ellipse("detail", 5.5, 6.0, 2.1, 2.1, "#E5B985FF")
+            c.draw_rows("base", HERB_TOP, pal)
         else:
-            c.rect("base", 1, 4, 10, 8, col)
-            c.rect("detail", 1, 4, 2, 8, "#E5B985FF")
-    elif shape == "crest":
-        c.rect("base", 3, 3, 8, 8, col)
-        c.put("detail", 5, 2, hi)
-        c.put("detail", 6, 2, hi)
-        c.put("detail", 5, 5, "#E83048FF")
-        c.put("detail", 6, 5, "#E83048FF")
-    elif shape == "flask":
-        c.rect("base", 5, 2, 6, 3, "#D8E6F0FF")
-        c.ellipse("base", 5.5, 7.2, 3.0, 2.8, col)
+            c.draw_rows("base", HERB_TOP, {"G": "#143D1CFF", "L": "#2DA846FF", "D": "#1E7030FF", "X": "#0E2914FF"})
+        return
+
+    if shape == "seed":
+        pal = {"G": "#5E3B10FF", "L": "#FFE694FF", "M": "#D9A44EFF", "D": "#9C6924FF"}
+        c.draw_rows("base", SEED_FRONT, pal)
+        if view in ("top", "bottom"):
+            c.put("detail", 5, 5, pal["L"])
+            c.put("detail", 6, 6, pal["D"])
+        elif view == "left":
+            c.put("detail", 4, 4, "#FFFFFFFF")
+        elif view == "right":
+            c.put("detail", 7, 4, "#FFFFFFFF")
+        return
+
+    if shape == "branch":
+        pal = {"B": "#4F2E14FF", "L": "#C98D52FF", "D": "#8A562CFF", "G": "#6AE05EFF"}
+        if view in ("front", "back"):
+            c.draw_rows("base", BRANCH_FRONT if view == "front" else [r[::-1] for r in BRANCH_FRONT], pal)
+        elif view == "top":
+            c.rect("base", 1, 5, 10, 6, pal["D"])
+            c.rect("base", 2, 5, 9, 5, pal["L"])
+            c.put("detail", 8, 3, pal["G"])
+            c.put("detail", 9, 3, pal["G"])
+            c.auto_outline("base", pal["B"])
+        elif view == "bottom":
+            c.rect("base", 1, 5, 10, 6, pal["D"])
+            c.auto_outline("base", pal["B"])
+        else:
+            c.rect("base", 5, 2, 6, 9, pal["D"])
+            c.put("base", 5, 3, pal["L"])
+            c.put("detail", 7 if view == "right" else 4, 3, pal["G"])
+            c.auto_outline("base", pal["B"])
+        return
+
+    if shape == "stone":
+        c.ellipse("base", 5.5, 6.2, 4.0, 3.0 if view != "top" else 3.8, col)
+        c.rect("base", 3, 4, 7, 6, hi)
+        c.rect("base", 4, 7, 8, 8, dk)
+        c.put("detail", 4, 4, "#FFFFFFFF")
+        c.auto_outline("base", ol)
+        return
+
+    if shape == "iron_ore":
+        # 黒岩＋光る銀の鉱脈
+        c.ellipse("base", 5.5, 6.2, 4.2, 3.5, "#5A6270FF")
+        c.rect("base", 2, 6, 9, 8, "#414854FF")
+        c.auto_outline("base", "#1E222AFF")
+        c.rect("detail", 4, 4, 5, 5, "#DDE8F8FF")
+        c.put("detail", 7, 5, "#B0C4DEFF")
+        c.put("detail", 3, 7, "#F0F6FFFF")
+        c.put("detail", 7, 7, "#DDE8F8FF")
+        return
+
+    if shape == "fire_ore":
+        # 黒岩＋赤熱マグマ亀裂
+        c.ellipse("base", 5.5, 6.2, 4.2, 3.5, "#4A3A3AFF")
+        c.auto_outline("base", "#221414FF")
+        c.line("detail", 3, 5, 7, 7, "#FF5A28FF")
+        c.put("detail", 5, 4, "#FFE055FF")
+        c.put("detail", 6, 6, "#FFAA30FF")
+        c.put("detail", 8, 5, "#FF5A28FF")
+        return
+
+    if shape == "crystal":
+        # 鋭い多面結晶クラスタ
+        c.rect("base", 4, 3, 7, 9, col)
+        c.rect("base", 5, 1, 6, 2, hi)
+        c.put("base", 2, 6, dk)
+        c.put("base", 3, 5, col)
+        c.put("base", 3, 6, hi)
+        c.put("base", 8, 6, dk)
+        c.put("base", 9, 7, dk)
+        c.put("detail", 5, 3, "#FFFFFFFF")
+        c.put("detail", 5, 4, "#FFFFFFFF")
+        c.auto_outline("base", ol)
+        return
+
+    if shape == "warp":
+        # 帰還の結晶（翼付きひし形）
+        c.rect("base", 5, 1, 6, 10, col)
+        c.rect("base", 4, 3, 7, 8, hi)
+        c.rect("base", 3, 5, 8, 6, "#FFFFFFFF")
+        c.put("detail", 1, 4, "#FFF099FF")
+        c.put("detail", 2, 5, "#FFD85AFF")
+        c.put("detail", 10, 4, "#FFF099FF")
+        c.put("detail", 9, 5, "#FFD85AFF")
+        c.auto_outline("base", "#1A4D66FF")
+        return
+
+    if shape == "log":
+        if view in ("left", "right"):
+            c.ellipse("base", 5.5, 6.0, 4.0, 3.8, col)
+            c.ellipse("detail", 5.5, 6.0, 2.5, 2.4, "#E8C08EFF")
+            c.put("detail", 5, 6, "#8A562CFF")
+        else:
+            c.rect("base", 1, 3, 10, 8, col)
+            c.rect("detail", 1, 4, 3, 7, "#E8C08EFF")
+            c.put("detail", 2, 5, "#8A562CFF")
+            c.rect("detail", 4, 4, 9, 4, hi)
+        c.auto_outline("base", ol)
+        return
+
+    if shape == "crest":
+        # 王冠付き紋章シールド
+        c.rect("base", 2, 3, 9, 7, col)
+        c.rect("base", 3, 8, 8, 9, dk)
+        c.rect("base", 4, 10, 7, 10, dk)
+        c.put("detail", 3, 1, hi)
+        c.put("detail", 5, 1, hi)
+        c.put("detail", 6, 1, hi)
+        c.put("detail", 8, 1, hi)
+        c.rect("detail", 3, 2, 8, 2, col)
+        c.rect("detail", 5, 5, 6, 7, "#E83048FF")
+        c.auto_outline("base", "#5C3A05FF")
+        return
+
+    if shape == "flask":
+        # 丸フラスコ＋コルク栓＋輝く液体
+        c.rect("base", 4, 1, 7, 2, "#C98D52FF")
+        c.rect("base", 4, 3, 7, 4, "#DDE8F2FF")
+        c.ellipse("base", 5.5, 7.5, 3.4, 3.0, col)
+        c.rect("detail", 3, 7, 8, 8, hi)
         c.put("detail", 4, 6, "#FFFFFFFF")
-    elif shape == "ingot":
-        c.rect("base", 2, 5, 9, 8, col)
-        c.rect("detail", 3, 4, 8, 5, hi)
-    elif shape == "drop":
-        c.ellipse("base", 5.5, 7.0, 2.8, 2.8, col)
-        c.rect("base", 5, 3, 6, 5, hi)
+        c.auto_outline("base", "#1A4A48FF")
+        return
+
+    if shape == "ingot":
+        c.rect("base", 2, 5, 9, 9, dk)
+        c.rect("base", 2, 4, 9, 6, col)
+        c.rect("detail", 3, 3, 8, 4, hi)
+        c.put("detail", 4, 4, "#FFFFFFFF")
+        c.auto_outline("base", ol)
+        return
+
+    if shape == "drop":
+        c.ellipse("base", 5.5, 7.2, 3.2, 3.0, col)
+        c.rect("base", 4, 3, 7, 5, col)
+        c.rect("base", 5, 1, 6, 2, hi)
         c.put("detail", 4, 6, "#FFFFFFFF")
-    c.auto_outline("base", ol)
+        c.put("detail", 4, 7, "#FFFFFFFF")
+        c.auto_outline("base", "#104F48FF")
 
 
 # ---------------------------------------------------------------------------
-# 王国施設・ランドマーク 11種 × 6面ビュー（16×16）
+# 王国施設・ランドマーク 11種 × 6面ビュー（32×32 = 1024px 複数マス建物）
 # ---------------------------------------------------------------------------
 
 FAC_COLORS = {
-    "house": ("#D49A6A", "#B84C3E"),
-    "farm": ("#67B855", "#8B6038"),
-    "mine": ("#7C8899", "#464D59"),
-    "lumber": ("#9B6B43", "#5C3D22"),
-    "smithy": ("#C95B42", "#4B4E57"),
-    "shop": ("#E2B842", "#3C6EA8"),
-    "barrack": ("#5878C4", "#8D99AE"),
-    "throne": ("#D9B036", "#9E2A3B"),
-    "board": ("#6C84B8", "#8B5E34"),
-    "storage": ("#8C6B47", "#B89B5E"),
-    "plaza": ("#5294A6", "#B7C4D6"),
+    "house": ("#E0B07A", "#C44D3E"),
+    "farm": ("#5AD054", "#8A5E36"),
+    "mine": ("#8390A2", "#3C424F"),
+    "lumber": ("#A87246", "#5E3B1E"),
+    "smithy": ("#C95B42", "#474B54"),
+    "shop": ("#E5BC48", "#356BA6"),
+    "barrack": ("#5577C4", "#7D889C"),
+    "throne": ("#E0B838", "#A8283C"),
+    "board": ("#6D88BD", "#8A5B32"),
+    "storage": ("#947049", "#C4A35C"),
+    "plaza": ("#5298AB", "#BAC7D9"),
 }
+
+
+def draw_tiled_roof(c: LayerCanvas, x0: int, y0: int, x1: int, y1: int, roof_col: str) -> None:
+    hi = shade(roof_col, 1.32)
+    dk = shade(roof_col, 0.72)
+    c.rect("base", x0, y0, x1, y1, roof_col)
+    for ry in range(y0, y1 + 1, 3):
+        c.rect("detail", x0, ry, x1, ry, dk)
+        if ry + 1 <= y1:
+            for rx in range(x0 + ((ry // 3) % 2) * 2, x1 + 1, 4):
+                c.put("detail", rx, ry + 1, hi)
+    c.rect("detail", x0, y0, x1, y0 + 1, hi)
+
+
+def draw_building_shell(c: LayerCanvas, fid: str, view: str, wall_c: str, roof_c: str) -> None:
+    wall_dk = shade(wall_c, 0.78)
+    stone = "#7E8796FF"
+    stone_dk = "#525A66FF"
+    beam = "#5A381EFF"
+    win = "#FFE88AFF"
+    win_frame = "#4A2E16FF"
+    ol = outline_of(wall_c)
+
+    if view == "top":
+        draw_tiled_roof(c, 3, 4, 28, 27, roof_c)
+        c.rect("detail", 3, 15, 28, 16, shade(roof_c, 1.4))
+        c.rect("detail", 22, 6, 25, 9, "#6E7480FF") # 煙突俯瞰
+        c.rect("detail", 23, 7, 24, 8, "#252930FF")
+        c.auto_outline("base", ol)
+        return
+    if view == "bottom":
+        c.rect("base", 4, 4, 27, 27, stone_dk)
+        c.box_outline("detail", 4, 4, 27, 27, "#2E333BFF")
+        for gx in range(8, 26, 4):
+            c.line("detail", gx, 5, gx, 26, "#454B57FF")
+        for gy in range(8, 26, 4):
+            c.line("detail", 5, gy, 26, gy, "#454B57FF")
+        return
+
+    # front / back / left / right
+    if view in ("front", "back"):
+        # 石垣基礎
+        c.rect("base", 4, 25, 27, 29, stone)
+        c.rect("detail", 4, 28, 27, 29, stone_dk)
+        # 壁
+        c.rect("base", 5, 13, 26, 24, wall_c if view == "front" else wall_dk)
+        # 木の梁
+        c.rect("detail", 5, 13, 5, 24, beam)
+        c.rect("detail", 26, 13, 26, 24, beam)
+        c.rect("detail", 5, 18, 26, 18, beam)
+        # 切妻屋根
+        draw_tiled_roof(c, 2, 7, 29, 13, roof_c)
+        draw_tiled_roof(c, 5, 4, 26, 7, roof_c)
+        draw_tiled_roof(c, 9, 2, 22, 4, roof_c)
+        # 煙突
+        if view == "back" or fid in ("house", "smithy"):
+            cx0 = 21 if view == "front" else 8
+            c.rect("base", cx0, 2, cx0 + 3, 7, "#6E7480FF")
+            c.rect("detail", cx0 - 1, 1, cx0 + 4, 2, "#8B93A3FF")
+        if view == "front":
+            # 扉
+            c.rect("detail", 13, 19, 18, 28, "#4A2A14FF")
+            c.rect("detail", 14, 20, 17, 27, "#6E3F1EFF")
+            c.put("detail", 17, 24, "#FFD85AFF")
+            # 暖かい明かりの窓
+            for wx in (7, 21):
+                c.rect("detail", wx, 19, wx + 3, 22, win_frame)
+                c.rect("detail", wx + 1, 20, wx + 2, 21, win)
+        else:
+            # 背面は小窓のみ
+            c.rect("detail", 14, 15, 17, 17, win_frame)
+            c.rect("detail", 15, 16, 16, 16, "#8AA8C9FF")
+    else:
+        # 側面
+        c.rect("base", 7, 25, 24, 29, stone)
+        c.rect("base", 8, 13, 23, 24, wall_dk)
+        c.rect("detail", 8, 13, 8, 24, beam)
+        c.rect("detail", 23, 13, 23, 24, beam)
+        draw_tiled_roof(c, 5, 7, 26, 13, roof_c)
+        draw_tiled_roof(c, 8, 3, 23, 7, roof_c)
+        c.rect("detail", 14, 19, 17, 22, win_frame)
+        c.rect("detail", 15, 20, 16, 21, win)
+
+    # 施設ごとの固有アクセント（32×32だから一目で施設の違いが分かる！）
+    if fid == "smithy" and view == "front":
+        c.rect("detail", 6, 25, 11, 28, "#3B3E47FF") # 金床台
+        c.rect("detail", 7, 24, 10, 25, "#9BA5B5FF")
+        c.put("detail", 24, 26, "#FF6A28FF") # 炉の火
+        c.put("detail", 25, 25, "#FFE055FF")
+    elif fid == "shop" and view == "front":
+        # 縞模様のオーニング（軒先テント）
+        for ax in range(5, 27, 2):
+            c.rect("detail", ax, 14, ax + 1, 16, "#FFFFFFEE" if (ax // 2) % 2 == 0 else "#E84838FF")
+    elif fid == "barrack" and view == "front":
+        c.rect("detail", 11, 14, 12, 18, "#E83848FF") # 旗
+        c.rect("detail", 19, 14, 20, 18, "#3878E8FF")
+    elif fid == "lumber" and view == "front":
+        c.ellipse("detail", 8, 26, 2.5, 2.2, "#8A562CFF") # 積み丸太
+        c.ellipse("detail", 8, 26, 1.3, 1.2, "#E8C08EFF")
+        c.ellipse("detail", 23, 26, 2.5, 2.2, "#8A562CFF")
+        c.ellipse("detail", 23, 26, 1.3, 1.2, "#E8C08EFF")
+    c.auto_outline("base", ol)
 
 
 def draw_facility(c: LayerCanvas, fid: str, view: str) -> None:
     main_c, acc_c = FAC_COLORS[fid]
     ol = outline_of(main_c)
+
     if fid in ("house", "lumber", "smithy", "shop", "barrack", "storage"):
-        if view == "top":
-            c.rect("base", 2, 2, 13, 13, acc_c)
-            c.rect("base", 3, 3, 12, 12, shade(acc_c, 1.25))
-            c.rect("detail", 2, 7, 13, 8, shade(acc_c, 0.7))
-        elif view == "bottom":
-            c.rect("base", 2, 2, 13, 13, "#5F6673FF")
-            c.box_outline("detail", 3, 3, 12, 12, "#393E47FF")
-        elif view == "front":
-            c.rect("base", 3, 6, 12, 13, main_c)
-            c.rect("base", 1, 3, 14, 6, acc_c)
-            c.rect("base", 3, 2, 12, 3, shade(acc_c, 1.2))
-            c.rect("detail", 6, 9, 9, 13, "#3D2618FF")
-            c.put("detail", 8, 11, "#FFD860FF")
-            c.rect("detail", 4, 8, 5, 9, "#A8E6FFFF")
-            c.rect("detail", 10, 8, 11, 9, "#A8E6FFFF")
-        elif view == "back":
-            c.rect("base", 3, 6, 12, 13, shade(main_c, 0.8))
-            c.rect("base", 1, 3, 14, 6, shade(acc_c, 0.8))
-            c.rect("base", 3, 2, 12, 3, acc_c)
-            c.rect("detail", 10, 1, 11, 4, "#6C707AFF")
-        else:
-            c.rect("base", 4, 6, 11, 13, shade(main_c, 0.9))
-            c.rect("base", 2, 3, 13, 6, acc_c)
-            c.rect("detail", 7, 8, 8, 10, "#A8E6FFFF")
-    elif fid == "farm":
-        c.rect("base", 1, 1, 14, 14, acc_c)
-        for row in (3, 7, 11):
-            c.rect("detail", 2, row, 13, row + 1, main_c)
+        draw_building_shell(c, fid, view, main_c, acc_c)
+        return
+
+    if fid == "farm":
+        # 木柵＋畝（うね）＋育った作物
+        c.rect("base", 2, 4, 29, 27, acc_c)
+        c.box_outline("detail", 2, 4, 29, 27, "#5C3D22FF")
+        for ry in (7, 13, 19):
+            c.rect("base", 4, ry, 27, ry + 3, "#6E4726FF")
+            for cx in range(5, 27, 4):
+                c.rect("detail", cx, ry, cx + 2, ry + 2, main_c)
+                c.put("detail", cx + 1, ry, "#9CF578FF")
         if view == "front":
-            c.rect("detail", 1, 13, 14, 14, "#B88450FF")
-    elif fid == "mine":
-        c.rect("base", 2, 3, 13, 13, main_c)
+            c.rect("detail", 13, 25, 18, 28, "#D9A86CFF") # 入口
+        c.auto_outline("base", "#3D2612FF")
+        return
+
+    if fid == "mine":
+        # 岩山＋木枠坑口＋レール
+        c.ellipse("base", 15.5, 17.5, 12.5, 11.5, main_c)
+        c.rect("base", 4, 18, 27, 29, shade(main_c, 0.78))
+        c.auto_outline("base", "#262B36FF")
         if view in ("front", "top"):
-            c.rect("detail", 5, 7, 10, 13, "#1C2029FF")
-            c.rect("detail", 4, 6, 11, 6, "#8F5E34FF")
-        elif view == "bottom":
-            c.rect("detail", 3, 3, 12, 12, "#2A2F3BFF")
-    elif fid == "throne":
-        c.rect("base", 3, 3, 12, 13, acc_c)
-        c.rect("detail", 5, 4, 10, 11, main_c)
+            c.rect("detail", 10, 14, 21, 29, "#151821FF")
+            c.rect("detail", 9, 12, 22, 14, "#8A562CFF")
+            c.rect("detail", 9, 12, 10, 29, "#6E4220FF")
+            c.rect("detail", 21, 12, 22, 29, "#6E4220FF")
+            # レール
+            c.rect("detail", 12, 23, 13, 29, "#CBD5E6FF")
+            c.rect("detail", 18, 23, 19, 29, "#CBD5E6FF")
+        return
+
+    if fid == "throne":
+        # 赤絨毯＋金の王座
+        c.rect("base", 4, 4, 27, 28, "#5A6270FF")
+        c.rect("detail", 10, 5, 21, 28, acc_c)
+        c.rect("detail", 11, 5, 11, 28, "#FFD85AFF")
+        c.rect("detail", 20, 5, 20, 28, "#FFD85AFF")
+        c.rect("detail", 9, 6, 22, 15, main_c)
+        c.rect("detail", 11, 8, 20, 14, shade(main_c, 1.3))
         if view == "front":
-            c.rect("detail", 6, 2, 9, 3, "#FFF088FF")
-    elif fid == "board":
-        c.rect("base", 2, 3, 13, 10, acc_c)
-        c.rect("detail", 4, 5, 11, 8, "#F5EFE0FF")
-        c.rect("base", 3, 11, 4, 14, acc_c)
-        c.rect("base", 11, 11, 12, 14, acc_c)
-    else:
-        # plaza
-        c.rect("base", 1, 1, 14, 14, acc_c)
-        c.ellipse("detail", 7.5, 7.5, 4.5, 4.5, main_c)
-        c.put("detail", 7, 7, "#FFE875FF")
+            c.rect("detail", 13, 3, 18, 5, "#FFF088FF")
+        c.auto_outline("base", "#2E2510FF")
+        return
+
+    if fid == "board":
+        # クエスト掲示板（貼り紙付き）
+        c.rect("base", 4, 6, 27, 21, acc_c)
+        c.rect("detail", 6, 8, 25, 19, "#6B4524FF")
+        for px, py in ((7, 9), (14, 9), (21, 10), (9, 14), (17, 14)):
+            c.rect("detail", px, py, px + 3, py + 3, "#F5EFE0FF")
+            c.put("detail", px + 1, py, "#E84838FF")
+        c.rect("base", 6, 22, 9, 29, acc_c)
+        c.rect("base", 22, 22, 25, 29, acc_c)
+        c.auto_outline("base", "#3D2410FF")
+        return
+
+    # plaza（石畳円形広場＋王国紋章）
+    c.rect("base", 2, 2, 29, 29, acc_c)
+    c.ellipse("detail", 15.5, 15.5, 10.5, 10.5, main_c)
+    c.ellipse("detail", 15.5, 15.5, 5.5, 5.5, "#FFE875FF")
+    c.ellipse("detail", 15.5, 15.5, 2.5, 2.5, "#FFFFFFEE")
     c.auto_outline("base", ol)
 
 
@@ -848,7 +1271,7 @@ def draw_tile(c: LayerCanvas, tid: str) -> None:
         c.auto_outline("base", "#46236EFF")
 
 
-def parse_and_verify_dted(png_path: Path) -> dict:
+def parse_and_verify_dted(png_path: Path, max_side: int, max_pixels: int) -> dict:
     data = png_path.read_bytes()
     if data[:8] != b"\x89PNG\r\n\x1a\n":
         raise RuntimeError(f"Invalid PNG signature: {png_path}")
@@ -864,8 +1287,8 @@ def parse_and_verify_dted(png_path: Path) -> dict:
         if ctype == b"dtEd":
             info = json.loads(chunk_data.decode("utf-8"))
             w, h = int(info["width"]), int(info["height"])
-            if info.get("format_version") != 1 or w > FORCED_MAX_SIDE or h > FORCED_MAX_SIDE or w * h > FORCED_MAX_PIXELS:
-                raise RuntimeError(f"dtEd policy violation in {png_path}: {info}")
+            if info.get("format_version") != 1 or w > max_side or h > max_side or w * h > max_pixels:
+                raise RuntimeError(f"dtEd policy violation in {png_path}: {info} (limit {max_side}x{max_side}={max_pixels})")
             return info
         pos += 12 + length
     raise RuntimeError(f"Missing dtEd chunk in {png_path}")
@@ -892,7 +1315,7 @@ def build_one(job: tuple[str, Path, Path, LayerCanvas, bool]) -> str:
     if out_png.exists():
         out_png.unlink()
     run_pixel_cli(pixel_cli, ["-p", str(proj_path), "export", "render", "--output", str(out_png)])
-    parse_and_verify_dted(out_png)
+    parse_and_verify_dted(out_png, canvas.max_side, canvas.max_pixels)
     batch_path.unlink(missing_ok=True)
     if not keep_proj:
         proj_path.unlink(missing_ok=True)
@@ -914,11 +1337,11 @@ def main() -> int:
     keep_all = args.keep_projects_dir is not None
     jobs: list[tuple[str, Path, Path, LayerCanvas, bool]] = []
 
-    # 1. 全ユニット 19種 × 6ビュー (16×16)
+    # 1. 全ユニット 19種 × 6ビュー (16×16 = 256px)
     for uid, species, color_id in SLIME_UNITS:
         main_hex = COLOR_PAL[color_id]
         for view in VIEWS:
-            c = LayerCanvas(16, 16)
+            c = LayerCanvas(16, 16, UNIT_MAX_SIDE, UNIT_MAX_PIXELS)
             draw_slime_body(c, view, main_hex, species)
             draw_slime_accessory(c, view, species, main_hex)
             if uid == "king_slime":
@@ -932,35 +1355,35 @@ def main() -> int:
 
     for uid in NON_SLIME_UNITS:
         for view in VIEWS:
-            c = LayerCanvas(16, 16)
+            c = LayerCanvas(16, 16, UNIT_MAX_SIDE, UNIT_MAX_PIXELS)
             draw_non_slime(c, uid, view)
             jobs.append((pixel_cli, work_dir / "units" / f"{uid}_{view}.json", SPRITES_DIR / "units" / f"{uid}_{view}.png", c, keep_all))
 
-    # 2. 全アイテム 14種 × 6ビュー (12×12)
+    # 2. 全アイテム 14種 × 6ビュー (12×12 = 144px)
     for iid in ITEMS_META:
         for view in VIEWS:
-            c = LayerCanvas(12, 12)
+            c = LayerCanvas(12, 12, UNIT_MAX_SIDE, UNIT_MAX_PIXELS)
             draw_item(c, iid, view)
             jobs.append((pixel_cli, work_dir / "items" / f"{iid}_{view}.json", SPRITES_DIR / "items" / f"{iid}_{view}.png", c, keep_all))
 
-    # 3. 全施設・ランドマーク 11種 × 6ビュー (16×16)
+    # 3. 全施設・ランドマーク 11種 × 6ビュー (32×32 = 1024px)
     for fid in FAC_COLORS:
         for view in VIEWS:
-            c = LayerCanvas(16, 16)
+            c = LayerCanvas(32, 32, FACILITY_MAX_SIDE, FACILITY_MAX_PIXELS)
             draw_facility(c, fid, view)
             jobs.append((pixel_cli, work_dir / "facilities" / f"{fid}_{view}.json", SPRITES_DIR / "facilities" / f"{fid}_{view}.png", c, keep_all))
 
-    # 4. マップ地形タイル 10種 (16×16)
+    # 4. マップ地形タイル 10種 (16×16 = 256px)
     for tid in (
         "kingdom_grass_a", "kingdom_grass_b", "kingdom_wall",
         "dungeon_floor_a", "dungeon_floor_b", "dungeon_wall",
         "stairs_down", "stairs_up", "dungeon_gate", "unknown_item",
     ):
-        c = LayerCanvas(16, 16)
+        c = LayerCanvas(16, 16, UNIT_MAX_SIDE, UNIT_MAX_PIXELS)
         draw_tile(c, tid)
         jobs.append((pixel_cli, work_dir / "tiles" / f"{tid}.json", SPRITES_DIR / "tiles" / f"{tid}.png", c, keep_all))
 
-    print(f"Generating {len(jobs)} forced low-res dtEd PNGs (max {FORCED_MAX_SIDE}x{FORCED_MAX_SIDE}={FORCED_MAX_PIXELS}px) via pixel-cli...")
+    print(f"Generating {len(jobs)} dtEd PNGs (units/tiles 16x16, items 12x12, facilities 32x32) via pixel-cli...")
     done = 0
     with ThreadPoolExecutor(max_workers=max(1, args.workers)) as ex:
         futs = [ex.submit(build_one, j) for j in jobs]

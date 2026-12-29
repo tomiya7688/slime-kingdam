@@ -309,19 +309,20 @@ func _draw() -> void:
 				elif t == 4 and t_gate != null:
 					draw_texture_rect(t_gate, rect, false)
 
-	# 施設タイル（6ビュー対応・Lv表示付き）
+	# 施設タイル（32x32・複数マス2x2相当・6ビュー対応・Lv表示付き）
 	for fpos in f.facility_tiles.keys():
 		var fid: String = String(f.facility_tiles[fpos])
-		var r := Rect2(origin + Vector2(fpos) * ts, Vector2(ts, ts))
+		var r_off: Vector2 = Vector2(-0.5, -0.9) if s_view == "front" else Vector2(-0.5, -0.5)
+		var r := Rect2(origin + (Vector2(fpos) + r_off) * ts, Vector2(ts * 2.0, ts * 2.0))
 		var fac_tex := sprites.get_facility_texture(fid, s_view)
 		if fac_tex != null:
 			draw_texture_rect(fac_tex, r, false)
-		draw_string(font, r.position + Vector2(20, ts * 0.94), str(state.get_facility_level(fid)), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.95, 0.45))
+		draw_string(font, r.position + Vector2(ts * 1.4, ts * 1.9), "L%d" % state.get_facility_level(fid), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.95, 0.45))
 
-	# 王国ランドマーク（6ビュー対応）
+	# 王国ランドマーク（32x32・1.6x1.6相当・6ビュー対応）
 	for lpos in f.landmark_tiles.keys():
 		var lid: String = String(f.landmark_tiles[lpos])
-		var lr := Rect2(origin + Vector2(lpos) * ts, Vector2(ts, ts))
+		var lr := Rect2(origin + (Vector2(lpos) - Vector2(0.3, 0.5)) * ts, Vector2(ts * 1.6, ts * 1.6))
 		var ltex := sprites.get_facility_texture(lid, s_view)
 		if ltex != null:
 			draw_texture_rect(ltex, lr, false)

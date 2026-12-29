@@ -4,6 +4,8 @@ extends RefCounted
 
 const FORCED_MAX_SIDE: int = 16
 const FORCED_MAX_PIXELS: int = 256
+const FACILITY_MAX_SIDE: int = 32
+const FACILITY_MAX_PIXELS: int = 1024
 const VIEWS: Array = ["front", "back", "left", "right", "top", "bottom"]
 
 const PngScript = preload("res://addons/dot_editor/core/dot_art_png.gd")
@@ -37,6 +39,9 @@ var _crc_table := PackedInt64Array()
 static func validate_forced_pixel_budget(w: int, h: int) -> bool:
 	return w >= 1 and h >= 1 and w <= FORCED_MAX_SIDE and h <= FORCED_MAX_SIDE and (w * h) <= FORCED_MAX_PIXELS
 
+static func validate_facility_pixel_budget(w: int, h: int) -> bool:
+	return w >= 1 and h >= 1 and w <= FACILITY_MAX_SIDE and h <= FACILITY_MAX_SIDE and (w * h) <= FACILITY_MAX_PIXELS
+
 func _ensure_crc() -> void:
 	if _crc_ready:
 		return
@@ -58,7 +63,7 @@ func _crc32(data: PackedByteArray) -> int:
 		c = _crc_table[(c ^ b) & 0xFF] ^ (c >> 8)
 	return c ^ 0xFFFFFFFF
 
-func parse_dted_chunk(png_bytes: PackedByteArray) -> Dictionary:
+func parse_dted_chunk(png_bytes: PackedByteArray, max_side: int = FORCED_MAX_SIDE, max_pixels: int = FORCED_MAX_PIXELS) -> Dictionary:
 	## PNGバイナリ内の dtEd チャンク（CRC32・format_version・画素数上限）を厳格検証
 	var sig := [137, 80, 78, 71, 13, 10, 26, 10]
 	if png_bytes.size() < 8 or Array(png_bytes.slice(0, 8)) != sig:
@@ -86,7 +91,7 @@ func parse_dted_chunk(png_bytes: PackedByteArray) -> Dictionary:
 			var w: int = int(parsed.get("width", 0))
 			var h: int = int(parsed.get("height", 0))
 			var pal: Array = parsed.get("palette", [])
-			if ver != 1 or not validate_forced_pixel_budget(w, h):
+			if ver != 1 or w < 1 or h < 1 or w > max_side or h > max_side or (w * h) > max_pixels:
 				return {"ok": false, "error": "budget_violation", "width": w, "height": h}
 			return {
 				"ok": true,
@@ -99,13 +104,13 @@ func parse_dted_chunk(png_bytes: PackedByteArray) -> Dictionary:
 		pos += 12 + length
 	return {"ok": false, "error": "missing_dted"}
 
-func load_verified_texture(res_path: String) -> ImageTexture:
+func load_verified_texture(res_path: String, max_side: int = FORCED_MAX_SIDE, max_pixels: int = FORCED_MAX_PIXELS) -> ImageTexture:
 	if _tex_cache.has(res_path):
 		return _tex_cache[res_path]
 	if not FileAccess.file_exists(res_path):
 		return null
 	var bytes := FileAccess.get_file_as_bytes(res_path)
-	var dted := parse_dted_chunk(bytes)
+	var dted := parse_dted_chunk(bytes, max_side, max_pixels)
 	if not bool(dted.get("ok", false)):
 		return null
 	var decoded: Dictionary = PngScript.decode(bytes)
@@ -113,7 +118,7 @@ func load_verified_texture(res_path: String) -> ImageTexture:
 		return null
 	var w: int = int(decoded["width"])
 	var h: int = int(decoded["height"])
-	if not validate_forced_pixel_budget(w, h):
+	if w < 1 or h < 1 or w > max_side or h > max_side or (w * h) > max_pixels:
 		return null
 	var img := Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, decoded["rgba"])
 	var tex := ImageTexture.create_from_image(img)
@@ -123,7 +128,10 @@ func load_verified_texture(res_path: String) -> ImageTexture:
 
 func get_metadata(res_path: String) -> Dictionary:
 	if not _meta_cache.has(res_path):
-		load_verified_texture(res_path)
+		if res_path.contains("/facilities/"):
+			load_verified_texture(res_path, FACILITY_MAX_SIDE, FACILITY_MAX_PIXELS)
+		else:
+			load_verified_texture(res_path)
 	return _meta_cache.get(res_path, {})
 
 func get_unit_texture(archetype_id: String, view: String) -> ImageTexture:
@@ -143,7 +151,7 @@ func get_item_texture(item_id: String, view: String) -> ImageTexture:
 
 func get_facility_texture(facility_id: String, view: String) -> ImageTexture:
 	var v: String = view if VIEWS.has(view) else "front"
-	return load_verified_texture("res://assets/sprites/facilities/%s_%s.png" % [facility_id, v])
+	return load_verified_texture("res://assets/sprites/facilities/%s_%s.png" % [facility_id, v], FACILITY_MAX_SIDE, FACILITY_MAX_PIXELS)
 
 func get_tile_texture(tile_id: String) -> ImageTexture:
 	return load_verified_texture("res://assets/sprites/tiles/%s.png" % tile_id)

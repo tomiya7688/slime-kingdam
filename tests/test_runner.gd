@@ -558,9 +558,9 @@ func _test_forced_pixel_budget_and_all_6view_dted_assets() -> void:
 	var ok_facs: int = 0
 	for fid in DotSpriteRegistry.FACILITY_IDS:
 		for v in DotSpriteRegistry.VIEWS:
-			if reg.load_verified_texture("res://assets/sprites/facilities/%s_%s.png" % [fid, v]) != null:
+			if reg.load_verified_texture("res://assets/sprites/facilities/%s_%s.png" % [fid, v], DotSpriteRegistry.FACILITY_MAX_SIDE, DotSpriteRegistry.FACILITY_MAX_PIXELS) != null:
 				ok_facs += 1
-	_check(ok_facs == DotSpriteRegistry.FACILITY_IDS.size() * 6, "dot_editor 全施設・ランドマーク11種×6面ビュー(66枚) dtEd検証通過")
+	_check(ok_facs == DotSpriteRegistry.FACILITY_IDS.size() * 6, "dot_editor 全施設・ランドマーク11種×6面ビュー(66枚/32x32) dtEd検証通過")
 
 	var tiles := ["kingdom_grass_a", "kingdom_grass_b", "kingdom_wall", "dungeon_floor_a", "dungeon_floor_b", "dungeon_wall", "stairs_down", "stairs_up", "dungeon_gate", "unknown_item"]
 	var ok_tiles: int = 0
