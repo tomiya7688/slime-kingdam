@@ -435,7 +435,12 @@ func _do_action(action: Dictionary) -> void:
 	for msg in res.get("logs", []):
 		_add_log(String(msg))
 	if bool(res.get("ok", false)):
-		renderer.queue_events(res.get("events", []))
+		var evs: Array = res.get("events", [])
+		renderer.queue_events(evs)
+		if audio != null:
+			audio.play_events_sfx(evs)
+			if bool(res.get("floor_changed", false)):
+				audio.play_bgm_for_dungeon(dungeon.get_current_dungeon())
 	else:
 		renderer.skip_pending_events()
 	_refresh_hud()
@@ -515,6 +520,9 @@ func _open_dungeon_menu() -> void:
 		btn.pressed.connect(func():
 			modal_overlay.visible = false
 			dungeon.enter_dungeon(did)
+			if audio != null:
+				audio.play_bgm_for_dungeon(d)
+				audio.play_sfx("stairs")
 			_add_log("%sへ出発した！（同行スライムは1マスごとに順次出現）" % d["name"])
 			_refresh_hud()
 		)

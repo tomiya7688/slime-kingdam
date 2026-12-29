@@ -22,6 +22,7 @@ func _init() -> void:
 	_test_forced_pixel_budget_and_all_6view_dted_assets()
 	_test_sample_dot_project_json_v2_and_facing()
 	_test_king_unique_skills_fx_and_balance()
+	_test_audio_assets_and_mapping()
 	print("=== 結果: PASS=%d / FAIL=%d ===" % [passed, failed])
 	quit(0 if failed == 0 else 1)
 
@@ -650,3 +651,23 @@ func _test_king_unique_skills_fx_and_balance() -> void:
 	# 3. 慈悲の勅命（王様と周囲の味方を回復）
 	var r_mend := eng.step_action({"type": "skill", "skill_id": "royal_mend"})
 	_check(bool(r_mend["ok"]) and st.king.hp > 10 and ally.hp > 1, "王様固有技: 慈悲の勅命で王様と周囲味方を回復")
+
+func _test_audio_assets_and_mapping() -> void:
+	var bgm_ok: int = 0
+	for k in AudioManager.BGM_PATHS.keys():
+		var p: String = String(AudioManager.BGM_PATHS[k])
+		if FileAccess.file_exists(p) and FileAccess.get_file_as_bytes(p).size() > 1000:
+			bgm_ok += 1
+	_check(bgm_ok == AudioManager.BGM_PATHS.size(), "サウンド: BGM全5曲のWAVが存在・非空")
+
+	var sfx_ok: int = 0
+	for k in AudioManager.SFX_PATHS.keys():
+		var p: String = String(AudioManager.SFX_PATHS[k])
+		if FileAccess.file_exists(p) and FileAccess.get_file_as_bytes(p).size() > 500:
+			sfx_ok += 1
+	_check(sfx_ok == AudioManager.SFX_PATHS.size(), "サウンド: SFX全14種のWAVが存在・非空")
+
+	_check(AudioManager.resolve_bgm_for_location("kingdom") == "kingdom", "サウンド: 王国BGM解決")
+	_check(AudioManager.resolve_bgm_for_location("meadow", "序盤") == "dungeon_meadow", "サウンド: 序盤ダンジョンBGM解決")
+	_check(AudioManager.resolve_bgm_for_location("mine_dungeon", "中盤") == "dungeon_deep", "サウンド: 深層ダンジョンBGM解決")
+	_check(AudioManager.resolve_bgm_for_location("dimentia", "無限") == "dungeon_dimentia", "サウンド: dimentia BGM解決")

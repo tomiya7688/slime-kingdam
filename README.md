@@ -51,6 +51,15 @@ godot --headless -s res://tests/test_runner.gd
 python3 scripts/build_dot_assets.py
 ```
 
+## BGM・効果音パイプライン
+
+- [`scripts/build_audio_assets.py`](scripts/build_audio_assets.py)（Python標準ライブラリのみ・外部ソフト不要）で、ループ対応 BGM 5曲（`kingdom`, `dungeon_meadow`, `dungeon_deep`, `dungeon_dimentia`, `game_over`）と効果音 14種を `22050Hz / 16bit mono WAV` で生成します。
+- [`AudioManager`](src/audio/audio_manager.gd) がエリア別 BGM 切替・SFX プール再生・ミュート（上部バー `音:ON/OFF`）を演出層のみで処理し、§10 の再生速度不変性を保ちます。
+
+```bash
+python3 scripts/build_audio_assets.py
+```
+
 ## 実装済み確定仕様一覧
 
 - **§1–3**: 王冠を被ったスライム王、自国施設Lv1〜5増築・民家居住ボーナス（最大HP増加＆全回復）・訓練所EXP育成・王様の労働ミニゲーム4種（農場・鉱山・木こり・鍛冶合成）、施設配置優先の同行判定（民家居住は同行可）
