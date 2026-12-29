@@ -44,6 +44,8 @@ func step_action(action: Dictionary) -> Dictionary:
 	match action_type:
 		"move":
 			var dir: Vector2i = action.get("dir", Vector2i.ZERO)
+			if dir != Vector2i.ZERO:
+				state.king.facing = GameModels.SlimeUnit.dir_to_facing(dir, state.king.facing)
 			var np: Vector2i = state.king.pos + dir
 			if dir == Vector2i.ZERO:
 				_emit("wait", "王様は様子を見た")
@@ -65,7 +67,7 @@ func step_action(action: Dictionary) -> Dictionary:
 						state.king.pos = np
 						dungeon.record_king_step(np)
 						king_moved_to_new_tile = (np != old_king_pos)
-						_emit("move", "", {"uid": state.king.uid, "from": old_king_pos, "to": np, "is_king": true})
+						_emit("move", "", {"uid": state.king.uid, "from": old_king_pos, "to": np, "is_king": true, "facing": state.king.facing})
 		"wait":
 			_emit("wait", "王様は待機した")
 		"skill":
@@ -176,6 +178,7 @@ func _king_throw_item(dir: Vector2i, slot_idx: int, qty: int) -> bool:
 	## 未知アイテムでも運搬スライムへ投げ渡せる（§16, §18）
 	if slot_idx < 0 or slot_idx >= state.king.inventory.size() or dir == Vector2i.ZERO:
 		return false
+	state.king.facing = GameModels.SlimeUnit.dir_to_facing(dir, state.king.facing)
 	var taken: Dictionary = state.king.pop_item(slot_idx, qty)
 	if taken.is_empty():
 		return false
@@ -192,7 +195,7 @@ func _king_throw_item(dir: Vector2i, slot_idx: int, qty: int) -> bool:
 			if ally.can_carry:
 				var put: int = ally.add_item(iid, cnt)
 				if put > 0:
-					_emit("throw_catch", "%sが投げられた%s x%d を頭上でキャッチした！" % [ally.name, GameCatalog.get_item_name(iid), put], {"from": state.king.pos, "to": ally.pos, "uid": ally.uid, "item_id": iid})
+					_emit("throw_catch", "%sが投げられた%s x%d を頭上でキャッチした！" % [ally.name, GameCatalog.get_item_name(iid), put], {"from": state.king.pos, "to": ally.pos, "uid": ally.uid, "item_id": iid, "facing": state.king.facing})
 				var rem: int = cnt - put
 				if rem > 0:
 					dungeon.current_floor.add_ground_item(np, iid, rem, "GROUND")
@@ -206,7 +209,7 @@ func _king_throw_item(dir: Vector2i, slot_idx: int, qty: int) -> bool:
 		if enemy != null:
 			var dmg: int = 3
 			enemy.hp -= dmg
-			_emit("throw_hit", "投げた%sが%sに命中！（%dダメージ）" % [GameCatalog.get_item_name(iid), enemy.name, dmg], {"from": state.king.pos, "to": enemy.pos, "pos": enemy.pos, "damage": dmg, "item_id": iid})
+			_emit("throw_hit", "投げた%sが%sに命中！（%dダメージ）" % [GameCatalog.get_item_name(iid), enemy.name, dmg], {"from": state.king.pos, "to": enemy.pos, "pos": enemy.pos, "damage": dmg, "item_id": iid, "facing": state.king.facing})
 			dungeon.current_floor.add_ground_item(np, iid, cnt, "GROUND")
 			if enemy.hp <= 0:
 				_handle_enemy_defeat(state.king, enemy)
@@ -214,7 +217,7 @@ func _king_throw_item(dir: Vector2i, slot_idx: int, qty: int) -> bool:
 		landed = np
 		cur = np
 	dungeon.current_floor.add_ground_item(landed, iid, cnt, "GROUND")
-	_emit("throw_drop", "投げた%s x%d が床に落ちた" % [GameCatalog.get_item_name(iid), cnt], {"from": state.king.pos, "to": landed, "item_id": iid})
+	_emit("throw_drop", "投げた%s x%d が床に落ちた" % [GameCatalog.get_item_name(iid), cnt], {"from": state.king.pos, "to": landed, "item_id": iid, "facing": state.king.facing})
 	return true
 
 func _try_pickup_ground(u: GameModels.SlimeUnit, known_only: bool = false) -> bool:
@@ -281,6 +284,7 @@ func _try_ally_heal(u: GameModels.SlimeUnit, heal_range: int = 2) -> bool:
 		best_target = state.king
 	if best_target == null:
 		return false
+	u.facing = GameModels.SlimeUnit.dir_to_facing(best_target.pos - u.pos, u.facing)
 	var skills: Array = u.get_skills()
 	var heal_amt: int = maxi(8, u.level * 3 + 6)
 	var sname: String = "ぷるぷるヒール"
@@ -291,7 +295,7 @@ func _try_ally_heal(u: GameModels.SlimeUnit, heal_range: int = 2) -> bool:
 			break
 	var before: int = best_target.hp
 	best_target.hp = mini(best_target.max_hp, best_target.hp + heal_amt)
-	_emit("heal", "%sの%s！%sのHPが%d回復" % [u.name, sname, best_target.name, best_target.hp - before], {"uid": u.uid, "target_uid": best_target.uid, "amount": best_target.hp - before, "pos": best_target.pos})
+	_emit("heal", "%sの%s！%sのHPが%d回復" % [u.name, sname, best_target.name, best_target.hp - before], {"uid": u.uid, "target_uid": best_target.uid, "amount": best_target.hp - before, "pos": best_target.pos, "facing": u.facing})
 	return true
 
 func _try_ally_attack(u: GameModels.SlimeUnit, aggressive: bool = false) -> bool:
@@ -322,9 +326,10 @@ func _try_ally_attack(u: GameModels.SlimeUnit, aggressive: bool = false) -> bool
 						best_p = np
 			if best_p.x >= 0:
 				var old_p: Vector2i = u.pos
+				u.facing = GameModels.SlimeUnit.dir_to_facing(best_p - old_p, u.facing)
 				dungeon.update_occ_move(old_p, best_p, u.uid)
 				u.pos = best_p
-				_emit("move", "", {"uid": u.uid, "from": old_p, "to": best_p})
+				_emit("move", "", {"uid": u.uid, "from": old_p, "to": best_p, "facing": u.facing})
 				return true
 	return false
 
@@ -338,9 +343,10 @@ func _try_carrier_step_to_known_item(u: GameModels.SlimeUnit) -> bool:
 		var ip: Vector2i = gi["pos"]
 		if _chebyshev(u.pos, ip) == 1 and dungeon.is_tile_empty(ip):
 			var old_p: Vector2i = u.pos
+			u.facing = GameModels.SlimeUnit.dir_to_facing(ip - old_p, u.facing)
 			dungeon.update_occ_move(old_p, ip, u.uid)
 			u.pos = ip
-			_emit("move", "", {"uid": u.uid, "from": old_p, "to": ip})
+			_emit("move", "", {"uid": u.uid, "from": old_p, "to": ip, "facing": u.facing})
 			_try_pickup_ground(u, true)
 			return true
 	return false
@@ -366,9 +372,10 @@ func _step_ally_toward_goal(u: GameModels.SlimeUnit, goal: Vector2i, rank: int, 
 				best_empty = np
 	if best_empty.x >= 0:
 		var old_p: Vector2i = u.pos
+		u.facing = GameModels.SlimeUnit.dir_to_facing(best_empty - old_p, u.facing)
 		dungeon.update_occ_move(old_p, best_empty, u.uid)
 		u.pos = best_empty
-		_emit("move", "", {"uid": u.uid, "from": old_p, "to": best_empty})
+		_emit("move", "", {"uid": u.uid, "from": old_p, "to": best_empty, "facing": u.facing})
 		return
 
 	# 2. 直近で距離を縮める空きマスが無い場合、周囲の空きマスへ迂回移動（すれ違い優先・Swap禁止 §28）
@@ -388,9 +395,10 @@ func _step_ally_toward_goal(u: GameModels.SlimeUnit, goal: Vector2i, rank: int, 
 				best_detour = np2
 	if best_detour.x >= 0:
 		var old_p2: Vector2i = u.pos
+		u.facing = GameModels.SlimeUnit.dir_to_facing(best_detour - old_p2, u.facing)
 		dungeon.update_occ_move(old_p2, best_detour, u.uid)
 		u.pos = best_detour
-		_emit("move", "", {"uid": u.uid, "from": old_p2, "to": best_detour})
+		_emit("move", "", {"uid": u.uid, "from": old_p2, "to": best_detour, "facing": u.facing})
 		return
 
 	# 3. 周囲に利用可能な空きマスが無い場合のみ、隣接する未交換の味方と位置交換（Swap §28）
@@ -415,13 +423,15 @@ func _step_ally_toward_goal(u: GameModels.SlimeUnit, goal: Vector2i, rank: int, 
 func _swap_units(a: GameModels.SlimeUnit, b: GameModels.SlimeUnit, msg: String) -> void:
 	var pa: Vector2i = a.pos
 	var pb: Vector2i = b.pos
+	a.facing = GameModels.SlimeUnit.dir_to_facing(pb - pa, a.facing)
+	b.facing = GameModels.SlimeUnit.dir_to_facing(pa - pb, b.facing)
 	dungeon.update_occ_move(pa, pb, a.uid)
 	dungeon.update_occ_move(pb, pa, b.uid)
 	a.pos = pb
 	b.pos = pa
 	a.swapped_this_turn = true
 	b.swapped_this_turn = true
-	_emit("swap", msg, {"uid_a": a.uid, "uid_b": b.uid, "pos_a": pa, "pos_b": pb})
+	_emit("swap", msg, {"uid_a": a.uid, "uid_b": b.uid, "pos_a": pa, "pos_b": pb, "facing_a": a.facing, "facing_b": b.facing})
 
 func _emerge_next_ally() -> void:
 	## 王様が1マス移動するごとに同行スライムが1体ずつ出現（§4）
@@ -437,9 +447,10 @@ func _emerge_next_ally() -> void:
 				spawn = alt
 			# 全マスが埋まる極端な過密時のみ同一マス重複を許容（§4, §28）
 		u.pos = spawn
+		u.facing = state.king.facing
 		u.emerged = true
 		dungeon._set_occ(spawn, u.uid)
-		_emit("emerge", "", {"uid": u.uid, "pos": spawn})
+		_emit("emerge", "", {"uid": u.uid, "pos": spawn, "facing": u.facing})
 		return
 
 func _run_enemy_turns() -> void:
@@ -469,11 +480,13 @@ func _run_enemy_turns() -> void:
 						best_p = np
 			if best_p.x >= 0:
 				var old_p: Vector2i = e.pos
+				e.facing = GameModels.SlimeUnit.dir_to_facing(best_p - old_p, e.facing)
 				dungeon.update_occ_move(old_p, best_p, -e.uid)
 				e.pos = best_p
-				_emit("enemy_move", "", {"uid": e.uid, "from": old_p, "to": best_p})
+				_emit("enemy_move", "", {"uid": e.uid, "from": old_p, "to": best_p, "facing": e.facing})
 
 func _perform_attack(attacker: GameModels.SlimeUnit, defender: GameModels.SlimeUnit, power: float, skill_name: String) -> void:
+	attacker.facing = GameModels.SlimeUnit.dir_to_facing(defender.pos - attacker.pos, attacker.facing)
 	var raw: float = (float(attacker.get_effective_atk()) * power) - float(defender.get_effective_def()) * 0.5
 	var variance: int = rng.randi_range(-1, 2)
 	var dmg: int = maxi(1, int(round(raw)) + variance)
@@ -481,6 +494,7 @@ func _perform_attack(attacker: GameModels.SlimeUnit, defender: GameModels.SlimeU
 	var def_is_ally: bool = (not defender.is_king and not dungeon.current_floor.enemies.has(defender))
 	_emit("attack", "%sの%s！%sに%dダメージ" % [attacker.name, skill_name, defender.name, dmg], {
 		"attacker_uid": attacker.uid, "defender_uid": defender.uid, "damage": dmg, "pos": defender.pos,
+		"facing": attacker.facing,
 		"defender_hp": maxi(0, defender.hp), "defender_max_hp": defender.max_hp,
 		"defender_is_ally": def_is_ally, "defender_limit": defender.limit_type,
 	})

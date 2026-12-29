@@ -19,6 +19,8 @@ func _init() -> void:
 	_test_facility_upgrades_house_barrack_and_elixir()
 	_test_king_multislot_and_stack_throw()
 	_test_party_presets_and_work_priority()
+	_test_forced_pixel_budget_and_all_6view_dted_assets()
+	_test_sample_dot_project_json_v2_and_facing()
 	print("=== 結果: PASS=%d / FAIL=%d ===" % [passed, failed])
 	quit(0 if failed == 0 else 1)
 
@@ -524,3 +526,77 @@ func _test_party_presets_and_work_priority() -> void:
 	_check(bool(lr["ok"]) and int(st.party_order[0]) == s1.uid, "§26 編成プリセット1の保存・読込成功")
 	_check(s1.pos == Vector2i(9, 9), "§27 プリセット読込直後にマップ座標を瞬間移動させない")
 	_check(not st.get_effective_party().has(s0), "§3/§26 プリセット読込後も仕事配置優先を維持")
+
+func _test_forced_pixel_budget_and_all_6view_dted_assets() -> void:
+	_check(DotSpriteRegistry.validate_forced_pixel_budget(16, 16), "dot_editor 16x16(256px)は強制上限内")
+	_check(DotSpriteRegistry.validate_forced_pixel_budget(12, 12), "dot_editor 12x12(144px)は強制上限内")
+	_check(not DotSpriteRegistry.validate_forced_pixel_budget(17, 16), "dot_editor 17x16は辺上限超過で拒否")
+	_check(not DotSpriteRegistry.validate_forced_pixel_budget(32, 32), "dot_editor 32x32は画素数上限超過で拒否")
+
+	var reg := DotSpriteRegistry.new()
+	_check(reg.create_constrained_editor(32, 32) == null, "dot_editor 強制上限超えのエディタ生成を拒否")
+	_check(reg.create_constrained_editor(16, 16) != null, "dot_editor 16x16以下のエディタ生成を許可")
+
+	var ok_units: int = 0
+	var bad_units: Array = []
+	for uid in DotSpriteRegistry.UNIT_IDS:
+		for v in DotSpriteRegistry.VIEWS:
+			var p: String = "res://assets/sprites/units/%s_%s.png" % [uid, v]
+			if reg.load_verified_texture(p) != null:
+				ok_units += 1
+			else:
+				bad_units.append(p)
+	_check(ok_units == DotSpriteRegistry.UNIT_IDS.size() * 6, "dot_editor 全ユニット19種×6面ビュー(114枚) dtEd検証通過", str(bad_units))
+
+	var ok_items: int = 0
+	for iid in DotSpriteRegistry.ITEM_IDS:
+		for v in DotSpriteRegistry.VIEWS:
+			if reg.load_verified_texture("res://assets/sprites/items/%s_%s.png" % [iid, v]) != null:
+				ok_items += 1
+	_check(ok_items == DotSpriteRegistry.ITEM_IDS.size() * 6, "dot_editor 全アイテム14種×6面ビュー(84枚) dtEd検証通過")
+
+	var ok_facs: int = 0
+	for fid in DotSpriteRegistry.FACILITY_IDS:
+		for v in DotSpriteRegistry.VIEWS:
+			if reg.load_verified_texture("res://assets/sprites/facilities/%s_%s.png" % [fid, v]) != null:
+				ok_facs += 1
+	_check(ok_facs == DotSpriteRegistry.FACILITY_IDS.size() * 6, "dot_editor 全施設・ランドマーク11種×6面ビュー(66枚) dtEd検証通過")
+
+	var tiles := ["kingdom_grass_a", "kingdom_grass_b", "kingdom_wall", "dungeon_floor_a", "dungeon_floor_b", "dungeon_wall", "stairs_down", "stairs_up", "dungeon_gate", "unknown_item"]
+	var ok_tiles: int = 0
+	for tid in tiles:
+		if reg.get_tile_texture(tid) != null:
+			ok_tiles += 1
+	_check(ok_tiles == tiles.size(), "dot_editor 全マップタイル10種 dtEd検証通過")
+
+func _test_sample_dot_project_json_v2_and_facing() -> void:
+	var ok_json: int = 0
+	for v in DotSpriteRegistry.VIEWS:
+		var path: String = "res://assets/dot_projects/king_slime/%s.json" % v
+		if FileAccess.file_exists(path):
+			var txt := FileAccess.get_file_as_string(path)
+			var parsed = JSON.parse_string(txt)
+			if typeof(parsed) == TYPE_DICTIONARY and int(parsed.get("version", 0)) == 2:
+				var res_arr: Array = parsed.get("resolution", [])
+				var layers: Array = parsed.get("layers", [])
+				if int(parsed.get("canvas_size", 0)) == 16 and res_arr.size() == 2 and int(res_arr[0]) == 16 and int(res_arr[1]) == 16 and layers.size() == 2:
+					var src: Dictionary = layers[0].get("source", {})
+					var pix: Array = src.get("pixels", [])
+					if int(src.get("version", 0)) == 2 and pix.size() == 16:
+						ok_json += 1
+	_check(ok_json == 6, "dot_editor 王様サンプルJSON v2(6方向・2レイヤー)が16x16で検証成功", "ok=%d" % ok_json)
+
+	# 移動方向による facing 切替（前後左右）
+	var st := GameState.new()
+	var dm := DungeonManager.new(st)
+	var eng := TurnEngine.new(st, dm, 8080)
+	var f := _make_rect_floor("facing_room", 1, 10, 10)
+	dm.set_custom_floor_for_test(f, Vector2i(4, 4))
+	eng.step_action({"type": "move", "dir": Vector2i(0, -1)})
+	_check(st.king.facing == "back", "6ビュー移動: 上移動でfacing=back")
+	eng.step_action({"type": "move", "dir": Vector2i(0, 1)})
+	_check(st.king.facing == "front", "6ビュー移動: 下移動でfacing=front")
+	eng.step_action({"type": "move", "dir": Vector2i(-1, 0)})
+	_check(st.king.facing == "left", "6ビュー移動: 左移動でfacing=left")
+	eng.step_action({"type": "move", "dir": Vector2i(1, 0)})
+	_check(st.king.facing == "right", "6ビュー移動: 右移動でfacing=right")

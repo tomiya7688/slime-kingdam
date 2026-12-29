@@ -81,3 +81,22 @@ if [[ "$WITH_TEMPLATES" -eq 1 ]]; then
 fi
 
 "${INSTALL_BIN_DIR}/godot" --version
+
+if [[ ! -x "${INSTALL_BIN_DIR}/pixel-cli" ]]; then
+  if command -v cargo >/dev/null 2>&1; then
+    TMP_DOT="$(mktemp -d)"
+    trap 'rm -rf "$TMP_DOT"' EXIT
+    echo "Cloning dot_editor and building hyper-dot-cli..."
+    git clone --depth=1 https://github.com/tomiya7688/dot_editor.git "${TMP_DOT}/dot_editor"
+    cargo build --release --manifest-path "${TMP_DOT}/dot_editor/rust/Cargo.toml" -p hyper-dot-cli
+    cp "${TMP_DOT}/dot_editor/rust/target/release/pixel-cli" "${INSTALL_BIN_DIR}/pixel-cli"
+    cp "${TMP_DOT}/dot_editor/rust/target/release/cli-anything-dot-editor" "${INSTALL_BIN_DIR}/cli-anything-dot-editor"
+    chmod +x "${INSTALL_BIN_DIR}/pixel-cli" "${INSTALL_BIN_DIR}/cli-anything-dot-editor"
+    echo "Installed pixel-cli to ${INSTALL_BIN_DIR}/pixel-cli"
+  else
+    echo "Warning: cargo not found; skipping pixel-cli build" >&2
+  fi
+fi
+if [[ -x "${INSTALL_BIN_DIR}/pixel-cli" ]]; then
+  "${INSTALL_BIN_DIR}/pixel-cli" --version
+fi

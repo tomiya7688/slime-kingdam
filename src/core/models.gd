@@ -27,6 +27,7 @@ class SlimeUnit:
 	var inventory: Array = [] # Array of {"item_id": String, "count": int}
 	var max_slots: int = 0
 	var pos: Vector2i = Vector2i.ZERO
+	var facing: String = "front" # front / back / left / right
 	var emerged: bool = true
 	var swapped_this_turn: bool = false
 	var spawn_uid: String = ""
@@ -36,6 +37,13 @@ class SlimeUnit:
 	var recruit_rate: float = 0.0
 	var drops: Array = []
 	var special_drop: Dictionary = {}
+
+	static func dir_to_facing(dir: Vector2i, fallback: String = "front") -> String:
+		if dir == Vector2i.ZERO:
+			return fallback
+		if absi(dir.x) > 0 and absi(dir.x) >= absi(dir.y):
+			return "right" if dir.x > 0 else "left"
+		return "back" if dir.y < 0 else "front"
 
 	func can_accompany() -> bool:
 		## 配置と同行が競合する場合は配置を優先する（§3）。民家居住は同行を阻害しない。
@@ -171,6 +179,7 @@ class SlimeUnit:
 			"inventory": inv_copy,
 			"max_slots": max_slots,
 			"pos": [pos.x, pos.y],
+			"facing": facing,
 			"emerged": emerged,
 		}
 
@@ -203,6 +212,7 @@ class SlimeUnit:
 			u.inventory.append({"item_id": String(slot["item_id"]), "count": int(slot["count"])})
 		var p: Array = d.get("pos", [0, 0])
 		u.pos = Vector2i(int(p[0]), int(p[1]))
+		u.facing = String(d.get("facing", "front"))
 		u.emerged = bool(d.get("emerged", true))
 		return u
 

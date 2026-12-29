@@ -1,15 +1,19 @@
 extends Control
 ## 『スライムの王国』メインUI統合（キーボード / マウス / マップ直接タップ / Android対応）
 
+const DotArtViewScript = preload("res://addons/dot_editor/dot_art_view.gd")
+
 var state: GameState
 var dungeon: DungeonManager
 var engine: TurnEngine
+var sprites: DotSpriteRegistry
 var renderer: MapRenderer
 var map_holder: Control
 var status_label: Label
 var bag_label: Label
 var log_label: RichTextLabel
 var speed_opt: OptionButton
+var view_opt: OptionButton
 var tactic_opt: OptionButton
 var slot_btn: Button
 var throw_qty_btn: Button
@@ -31,9 +35,10 @@ func _ready() -> void:
 		state.load_from_disk()
 	dungeon = DungeonManager.new(state)
 	engine = TurnEngine.new(state, dungeon, 20261228)
+	sprites = DotSpriteRegistry.new()
 	_build_layout()
 	_add_log("スライムの王国へようこそ！王冠を被ったスライム王として国を育て、ダンジョンを探索しよう。")
-	_add_log("移動: 矢印/WASD/マップタップ | 枠選択: 1-3 | 拾う: G | 投擲: T | 使う: U | 施設/階段: E | 演出スキップ: Tab")
+	_add_log("移動: 矢印/WASD/マップタップ | 視点切替: V | 枠選択: 1-3 | 拾う: G | 投擲: T | 使う: U | 施設/階段: E | スキップ: Tab")
 	_refresh_hud()
 
 func _setup_japanese_font() -> void:
@@ -55,13 +60,25 @@ func _build_layout() -> void:
 	main_vbox.add_theme_constant_override("separation", 4)
 	add_child(main_vbox)
 
-	# 上部ステータス・速度・戦術バー
+	# 上部ステータス・視点・速度・戦術バー
 	var top_panel := PanelContainer.new()
 	var top_hbox := HBoxContainer.new()
 	top_hbox.add_theme_constant_override("separation", 8)
 	status_label = Label.new()
 	status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_hbox.add_child(status_label)
+
+	view_opt = OptionButton.new()
+	var views_meta := [["視点:RPG(前後左右)", "RPG"], ["視点:上(俯瞰)", "TOP"], ["視点:下(仰視)", "BOTTOM"]]
+	for i in range(views_meta.size()):
+		view_opt.add_item(views_meta[i][0], i)
+		view_opt.set_item_metadata(i, views_meta[i][1])
+	view_opt.item_selected.connect(func(idx):
+		renderer.view_angle_mode = String(view_opt.get_item_metadata(idx))
+		renderer.queue_redraw()
+		_add_log("視点切替: %s" % view_opt.get_item_text(idx))
+	)
+	top_hbox.add_child(view_opt)
 
 	tactic_opt = OptionButton.new()
 	var tactics := [["戦術:バランス", "BALANCE"], ["戦術:積極", "AGGRESSIVE"], ["戦術:護衛", "GUARD"], ["戦術:整列", "ALIGN"]]
@@ -113,7 +130,7 @@ func _build_layout() -> void:
 	map_holder.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	map_holder.clip_contents = true
 	map_holder.gui_input.connect(_on_map_gui_input)
-	renderer = MapRenderer.new(state, dungeon)
+	renderer = MapRenderer.new(state, dungeon, sprites)
 	renderer.danger_auto_paused.connect(func(msg):
 		speed_opt.select(0)
 		_add_log("【自動停止】" + msg)
@@ -241,6 +258,10 @@ func _build_layout() -> void:
 	b_ret.text = "図鑑・倉庫"
 	b_ret.pressed.connect(func(): _open_storage_menu())
 	menu_grid.add_child(b_ret)
+	var b_dot := Button.new()
+	b_dot.text = "6面ドット図鑑・工房"
+	b_dot.pressed.connect(func(): _open_dot_gallery_menu("unit", "king_slime"))
+	menu_grid.add_child(b_dot)
 	side_vbox.add_child(menu_grid)
 
 	log_label = RichTextLabel.new()
@@ -334,6 +355,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_X: _do_action({"type": "drop", "slot": selected_slot})
 			KEY_E, KEY_ENTER: _on_interact_or_stairs()
 			KEY_TAB: renderer.skip_pending_events()
+			KEY_V:
+				var next_idx: int = (view_opt.selected + 1) % view_opt.item_count
+				view_opt.select(next_idx)
+				renderer.view_angle_mode = String(view_opt.get_item_metadata(next_idx))
+				renderer.queue_redraw()
+				_add_log("視点切替: %s" % view_opt.get_item_text(next_idx))
 			KEY_1:
 				selected_slot = 0
 				_refresh_hud()
@@ -606,3 +633,142 @@ func _open_storage_menu() -> void:
 					_open_storage_menu()
 			)
 			modal_vbox.add_child(take_btn)
+
+func _open_dot_gallery_menu(category: String = "unit", target_id: String = "king_slime") -> void:
+	_prepare_modal("6面ドット絵図鑑・工房（上限 16x16=256px / dtEd検証済）")
+	var cat_row := HBoxContainer.new()
+	for entry in [["unit", "ユニット(19)"], ["item", "アイテム(14)"], ["facility", "施設/ランドマーク(11)"]]:
+		var btn := Button.new()
+		btn.text = String(entry[1])
+		var next_cat: String = String(entry[0])
+		btn.pressed.connect(func():
+			var first_id: String = String(DotSpriteRegistry.UNIT_IDS[0]) if next_cat == "unit" else (String(DotSpriteRegistry.ITEM_IDS[0]) if next_cat == "item" else String(DotSpriteRegistry.FACILITY_IDS[0]))
+			_open_dot_gallery_menu(next_cat, first_id)
+		)
+		cat_row.add_child(btn)
+	modal_vbox.add_child(cat_row)
+
+	var id_opt := OptionButton.new()
+	var ids: Array = DotSpriteRegistry.UNIT_IDS if category == "unit" else (DotSpriteRegistry.ITEM_IDS if category == "item" else DotSpriteRegistry.FACILITY_IDS)
+	var sel_idx: int = 0
+	for i in range(ids.size()):
+		var oid: String = String(ids[i])
+		id_opt.add_item(oid, i)
+		id_opt.set_item_metadata(i, oid)
+		if oid == target_id:
+			sel_idx = i
+	id_opt.select(sel_idx)
+	id_opt.item_selected.connect(func(idx):
+		_open_dot_gallery_menu(category, String(id_opt.get_item_metadata(idx)))
+	)
+	modal_vbox.add_child(id_opt)
+
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 10)
+	grid.add_theme_constant_override("v_separation", 10)
+	var view_labels := {"front": "前(Front)", "back": "後(Back)", "left": "左(Left)", "right": "右(Right)", "top": "上(Top)", "bottom": "下(Bottom)"}
+	for v in DotSpriteRegistry.VIEWS:
+		var vs: String = String(v)
+		var path: String = ""
+		var tex: ImageTexture = null
+		if category == "unit":
+			path = "res://assets/sprites/units/%s_%s.png" % [target_id, vs]
+			tex = sprites.get_unit_texture(target_id, vs)
+		elif category == "item":
+			path = "res://assets/sprites/items/%s_%s.png" % [target_id, vs]
+			tex = sprites.get_item_texture(target_id, vs)
+		else:
+			path = "res://assets/sprites/facilities/%s_%s.png" % [target_id, vs]
+			tex = sprites.get_facility_texture(target_id, vs)
+		var card := VBoxContainer.new()
+		var lbl := Label.new()
+		lbl.text = String(view_labels[vs])
+		card.add_child(lbl)
+		var tr := TextureRect.new()
+		tr.texture = tex
+		tr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		tr.custom_minimum_size = Vector2(96, 96)
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		card.add_child(tr)
+		var meta := sprites.get_metadata(path)
+		var info := Label.new()
+		if not meta.is_empty():
+			var w: int = int(meta["width"])
+			var h: int = int(meta["height"])
+			info.text = "%dx%d (%dpx) 色:%d" % [w, h, w * h, int(meta["palette_count"])]
+		else:
+			info.text = "検証エラー"
+		card.add_child(info)
+		if category == "unit":
+			var edit_btn := Button.new()
+			edit_btn.text = "16x16編集"
+			edit_btn.pressed.connect(func(): _open_dot_workshop(target_id, vs))
+			card.add_child(edit_btn)
+		grid.add_child(card)
+	modal_vbox.add_child(grid)
+
+func _open_dot_workshop(unit_id: String, view: String) -> void:
+	_prepare_modal("内蔵ドット工房: %s [%s] (上限16x16=256px強制)" % [unit_id, view])
+	var ed = sprites.create_editor_from_unit_sprite(unit_id, view)
+	if ed == null:
+		var err_lbl := Label.new()
+		err_lbl.text = "エディタ初期化に失敗しました。"
+		modal_vbox.add_child(err_lbl)
+		return
+	var view_ctrl = DotArtViewScript.new()
+	view_ctrl.cell_size = 16
+	view_ctrl.set_editor(ed)
+	modal_vbox.add_child(view_ctrl)
+
+	var pal_row := HBoxContainer.new()
+	pal_row.add_theme_constant_override("separation", 4)
+	var pal_colors := [
+		["青", [65, 152, 245, 255]], ["緑", [69, 196, 102, 255]], ["赤", [232, 84, 69, 255]],
+		["金", [255, 207, 64, 255]], ["白", [238, 243, 248, 255]], ["黒", [22, 24, 34, 255]],
+		["透", [0, 0, 0, 0]],
+	]
+	for pc in pal_colors:
+		var pb := Button.new()
+		pb.text = String(pc[0])
+		var rgba: Array = pc[1]
+		pb.pressed.connect(func():
+			view_ctrl.fill_mode = false
+			view_ctrl.brush_rgba = rgba
+		)
+		pal_row.add_child(pb)
+	modal_vbox.add_child(pal_row)
+
+	var act_row := HBoxContainer.new()
+	var fill_btn := Button.new()
+	fill_btn.text = "塗りつぶし切替"
+	fill_btn.pressed.connect(func(): view_ctrl.fill_mode = not view_ctrl.fill_mode)
+	act_row.add_child(fill_btn)
+	var undo_btn := Button.new()
+	undo_btn.text = "戻す"
+	undo_btn.pressed.connect(func():
+		ed.undo()
+		view_ctrl.queue_redraw()
+	)
+	act_row.add_child(undo_btn)
+	var redo_btn := Button.new()
+	redo_btn.text = "やり直す"
+	redo_btn.pressed.connect(func():
+		ed.redo()
+		view_ctrl.queue_redraw()
+	)
+	act_row.add_child(redo_btn)
+	var apply_btn := Button.new()
+	apply_btn.text = "ゲームへ反映"
+	apply_btn.pressed.connect(func():
+		if sprites.set_custom_unit_texture(unit_id, view, ed):
+			_add_log("ドット絵を更新しました: %s [%s]" % [unit_id, view])
+			_refresh_hud()
+	)
+	act_row.add_child(apply_btn)
+	var back_btn := Button.new()
+	back_btn.text = "6面図鑑へ戻る"
+	back_btn.pressed.connect(func(): _open_dot_gallery_menu("unit", unit_id))
+	act_row.add_child(back_btn)
+	modal_vbox.add_child(act_row)

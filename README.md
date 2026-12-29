@@ -37,7 +37,19 @@ godot --headless -s res://tests/test_runner.gd
 - **足元に置く**: `X`
 - **階段昇降 / 施設・ランドマーク調査 / 王国帰還**: `E` / `Enter`
 - **演出スキップ**: `Tab` / 「演出スキップ」ボタン
+- **視点切替（前後左右 / 上俯瞰 / 下仰視）**: `V` / 上部バー「視点」ドロップダウン
+- **6面ドット絵図鑑・工房**: 右メニュー「6面ドット図鑑・工房」（16×16上限強制・内蔵編集対応）
 - **マップ直接操作**: クリック / タップで移動・攻撃・投擲・調査
+
+## ドット絵制作パイプライン（Hyper Dot Editor 連携）
+
+- [`scripts/build_dot_assets.py`](scripts/build_dot_assets.py) から `tomiya7688/dot_editor` の Rust CLI (`pixel-cli`) を呼び出し、**最大辺16px・総画素数256px（強制ドット絵上限）** で全274枚の `dtEd` チャンク付きPNGを生成します。
+- ユニット19種・アイテム14種・施設/ランドマーク11種はすべて **前後左右上下の6方向ビュー**（`front`/`back`/`left`/`right`/`top`/`bottom`）を持ち、[`DotSpriteRegistry`](src/ui/dot_sprite_registry.gd) が起動時に `dtEd` チャンクと画素数上限を検証します。
+- 制作ルールとノウハウは [`docs/dot-art-guidelines.md`](docs/dot-art-guidelines.md) に蓄積します。
+
+```bash
+python3 scripts/build_dot_assets.py
+```
 
 ## 実装済み確定仕様一覧
 

@@ -3,4 +3,5 @@ builds/
 *.import
 .DS_Store
 *.tmp
+*.lock
 save_data*.json
