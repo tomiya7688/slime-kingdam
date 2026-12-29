@@ -65,6 +65,14 @@ func _build_layout() -> void:
 
 	var main_vbox := VBoxContainer.new()
 	main_vbox.set_anchors_preset(Control.PRESET_FULL_RECT)
+	if OS.has_feature("mobile"):
+		var win_sz: Vector2i = DisplayServer.window_get_size()
+		var safe: Rect2i = DisplayServer.get_display_safe_area()
+		if safe.size.x > 0 and safe.size.y > 0:
+			main_vbox.offset_left = safe.position.x
+			main_vbox.offset_top = safe.position.y
+			main_vbox.offset_right = -(win_sz.x - (safe.position.x + safe.size.x))
+			main_vbox.offset_bottom = -(win_sz.y - (safe.position.y + safe.size.y))
 	main_vbox.add_theme_constant_override("separation", 4)
 	add_child(main_vbox)
 

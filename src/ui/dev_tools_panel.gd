@@ -347,7 +347,8 @@ func _build_map_tab() -> void:
 	brush_row.add_theme_constant_override("separation", 4)
 	for entry in [
 		[0, "床"], [1, "壁"], [2, "下り階段"], [3, "上り階段"], [4, "出発門"],
-		[10, "開始S"], [11, "王座"], [12, "やくそう"], [13, "固定敵"]
+		[10, "開始S"], [11, "王座"], [12, "やくそう"], [13, "固定敵"],
+		[14, "碑文"], [15, "宝箱"]
 	]:
 		var bt := int(entry[0])
 		var bb := Button.new()
@@ -413,6 +414,11 @@ func _build_map_tab() -> void:
 		for en in edit_floor.enemies:
 			var er := Rect2(Vector2(en.pos.x, en.pos.y) * cell_sz, Vector2(cell_sz - 1, cell_sz - 1))
 			grid_holder.draw_string(font, er.position + Vector2(4, 18), "敵", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.45, 0.45))
+		for ev_item in edit_floor.events:
+			var evp: Vector2i = ev_item["pos"]
+			var evr := Rect2(Vector2(evp.x, evp.y) * cell_sz, Vector2(cell_sz - 1, cell_sz - 1))
+			var is_ch: bool = String(ev_item.get("kind", "dialogue")) == "chest"
+			grid_holder.draw_string(font, evr.position + Vector2(4, 18), "宝" if is_ch else "!", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.85, 0.25))
 	)
 	grid_holder.gui_input.connect(func(ev: InputEvent):
 		if edit_floor == null:
@@ -436,6 +442,9 @@ func _build_map_tab() -> void:
 				for ei in range(edit_floor.enemies.size() - 1, -1, -1):
 					if edit_floor.enemies[ei].pos == p:
 						edit_floor.enemies.remove_at(ei)
+				for evi in range(edit_floor.events.size() - 1, -1, -1):
+					if edit_floor.events[evi]["pos"] == p:
+						edit_floor.events.remove_at(evi)
 			elif edit_brush == 2:
 				edit_floor.down_stairs = p
 			elif edit_brush == 3:
@@ -456,6 +465,22 @@ func _build_map_tab() -> void:
 			en.respawn_mode = "RESPAWN_ON_REENTRY"
 			en.pos = p
 			edit_floor.enemies.append(en)
+		elif is_click and edit_brush == 14:
+			edit_floor.set_tile(p, 0)
+			edit_floor.events.append({
+				"event_id": "%s_lore_%d_%d" % [edit_floor.dungeon_id, p.x, p.y],
+				"pos": p, "kind": "dialogue", "once": false,
+				"title": "碑文", "text": "ここに刻まれた文字を読んだ。",
+				"reward_gold": 0, "reward_items": {},
+			})
+		elif is_click and edit_brush == 15:
+			edit_floor.set_tile(p, 0)
+			edit_floor.events.append({
+				"event_id": "%s_chest_%d_%d" % [edit_floor.dungeon_id, p.x, p.y],
+				"pos": p, "kind": "chest", "once": true,
+				"title": "宝箱", "text": "宝箱を見つけた！",
+				"reward_gold": 50, "reward_items": {"herb": 1},
+			})
 		grid_holder.queue_redraw()
 	)
 	body.add_child(grid_holder)

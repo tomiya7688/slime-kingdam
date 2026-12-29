@@ -50,10 +50,13 @@ PY
 echo "[2/4] Running Godot headless import..."
 "$GODOT" --headless --import >/dev/null
 
-echo "[3/4] Running headless unit tests..."
+echo "[3/5] Running headless unit tests..."
 "$GODOT" --headless -s res://tests/test_runner.gd
 
-echo "[4/4] Running OpenGL3 smoke check under xvfb..."
+echo "[4/5] Running balance simulation..."
+"$GODOT" --headless -s res://scripts/sim_balance.gd
+
+echo "[5/5] Running OpenGL3 smoke check under xvfb..."
 xvfb-run -a "$GODOT" --rendering-driver opengl3 --quit-after 5 >/tmp/slime_smoke.log 2>&1 || {
   cat /tmp/slime_smoke.log
   exit 1
