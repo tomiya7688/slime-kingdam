@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "overrides": {
+    "kingdom": "kingdom",
+    "meadow": "dungeon_meadow",
+    "forest": "dungeon_meadow",
+    "dimentia": "dungeon_dimentia"
+  }
+}

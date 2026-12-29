@@ -25,6 +25,7 @@ var selected_slot: int = 0
 var throw_all_stack: bool = false
 var army_panel: ArmyPanel
 var minigame_panel: WorkMinigamePanel
+var dev_tools_panel: DevToolsPanel
 var modal_overlay: PanelContainer
 var modal_vbox: VBoxContainer
 var game_over_dialog: AcceptDialog
@@ -283,6 +284,10 @@ func _build_layout() -> void:
 	b_dot.text = "6面ドット図鑑・工房"
 	b_dot.pressed.connect(func(): _open_dot_gallery_menu("unit", "king_slime"))
 	menu_grid.add_child(b_dot)
+	var b_dev := Button.new()
+	b_dev.text = "開発者ツール"
+	b_dev.pressed.connect(func(): dev_tools_panel.open_panel("bgm"))
+	menu_grid.add_child(b_dev)
 	side_vbox.add_child(menu_grid)
 
 	log_label = RichTextLabel.new()
@@ -290,7 +295,7 @@ func _build_layout() -> void:
 	log_label.scroll_following = true
 	side_vbox.add_child(log_label)
 
-	# 軍団パネル・ミニゲーム・モーダル
+	# 軍団パネル・ミニゲーム・開発者ツール・モーダル
 	army_panel = ArmyPanel.new(state, dungeon)
 	army_panel.set_anchors_preset(Control.PRESET_CENTER)
 	army_panel.offset_left = -480
@@ -310,6 +315,20 @@ func _build_layout() -> void:
 		_refresh_hud()
 	)
 	add_child(minigame_panel)
+
+	dev_tools_panel = DevToolsPanel.new(state, dungeon, audio)
+	dev_tools_panel.set_anchors_preset(Control.PRESET_CENTER)
+	dev_tools_panel.offset_left = -450
+	dev_tools_panel.offset_top = -290
+	dev_tools_panel.message_logged.connect(func(msg): _add_log(msg))
+	dev_tools_panel.custom_map_applied.connect(func(fl: GameModels.FloorData):
+		var sp: Vector2i = fl.up_stairs if fl.is_walkable(fl.up_stairs) else Vector2i(1, 1)
+		dungeon.set_custom_floor_for_test(fl, sp)
+		audio.play_bgm_for_dungeon({"id": fl.dungeon_id})
+		_add_log("カスタムマップ「%s」を試遊開始！" % fl.dungeon_id)
+		_refresh_hud()
+	)
+	add_child(dev_tools_panel)
 
 	modal_overlay = PanelContainer.new()
 	modal_overlay.visible = false
@@ -346,7 +365,7 @@ func _build_layout() -> void:
 	add_child(game_over_dialog)
 
 func _on_map_gui_input(event: InputEvent) -> void:
-	if army_panel.visible or minigame_panel.visible or modal_overlay.visible:
+	if army_panel.visible or minigame_panel.visible or dev_tools_panel.visible or modal_overlay.visible:
 		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		var clicked_tile := renderer.get_tile_at_screen_pos(event.position)
@@ -358,7 +377,7 @@ func _on_map_gui_input(event: InputEvent) -> void:
 		_on_dir_input(dir)
 
 func _unhandled_input(event: InputEvent) -> void:
-	if army_panel.visible or minigame_panel.visible or modal_overlay.visible:
+	if army_panel.visible or minigame_panel.visible or dev_tools_panel.visible or modal_overlay.visible:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:

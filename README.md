@@ -60,6 +60,12 @@ python3 scripts/build_dot_assets.py
 python3 scripts/build_audio_assets.py
 ```
 
+## 開発者ツール（マップBGM設定 ＆ マップ設計エディタ）
+
+- 右メニュー「開発者ツール」から起動できます。
+  - **マップBGM設定**: 王国および全31ダンジョンごとにBGMを割り当て・試聴・既定リセットし、`user://map_audio_config.json`（初期値は [`data/map_audio_config.json`](data/map_audio_config.json)）へ保存できます。
+  - **マップ設計・生成確認**: 5種類の自動生成スタイル（`ROOMS` / `CAVERN` / `MAZE` / `ARENA` / `CROSS`）のプレビュー切替、タイル編集、JSON保存、およびそのまま試遊が可能です。`dimentia` では階層ごとに生成スタイルが切り替わり、単調さを防ぎます。
+
 ## 実装済み確定仕様一覧
 
 - **§1–3**: 王冠を被ったスライム王、自国施設Lv1〜5増築・民家居住ボーナス（最大HP増加＆全回復）・訓練所EXP育成・王様の労働ミニゲーム4種（農場・鉱山・木こり・鍛冶合成）、施設配置優先の同行判定（民家居住は同行可）

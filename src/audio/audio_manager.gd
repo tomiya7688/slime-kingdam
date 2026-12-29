@@ -1,6 +1,6 @@
 class_name AudioManager
 extends Node
-## BGM・効果音再生マネージャ（演出層に閉じ込めて §10 の再生速度不変性を維持）
+## BGM・効果音再生マネージャ（マップ別BGMオーバーライド対応・演出層に閉じ込めて §10 の再生速度不変性を維持）
 
 const BGM_PATHS: Dictionary = {
 	"kingdom": "res://assets/audio/bgm/kingdom.wav",
@@ -8,6 +8,14 @@ const BGM_PATHS: Dictionary = {
 	"dungeon_deep": "res://assets/audio/bgm/dungeon_deep.wav",
 	"dungeon_dimentia": "res://assets/audio/bgm/dungeon_dimentia.wav",
 	"game_over": "res://assets/audio/bgm/game_over.wav",
+}
+
+const BGM_LABELS: Dictionary = {
+	"kingdom": "王国の町 (kingdom)",
+	"dungeon_meadow": "序盤冒険 (dungeon_meadow)",
+	"dungeon_deep": "深層ダンジョン (dungeon_deep)",
+	"dungeon_dimentia": "無限 dimentia (dungeon_dimentia)",
+	"game_over": "ダウンジングル (game_over)",
 }
 
 const SFX_PATHS: Dictionary = {
@@ -28,7 +36,11 @@ const SFX_PATHS: Dictionary = {
 }
 
 const LOOPING_BGMS: Array = ["kingdom", "dungeon_meadow", "dungeon_deep", "dungeon_dimentia"]
+const DEFAULT_MAP_BGM_CONFIG_PATH: String = "res://data/map_audio_config.json"
+const USER_MAP_BGM_CONFIG_PATH: String = "user://map_audio_config.json"
 const SFX_POOL_SIZE: int = 8
+
+static var map_bgm_overrides: Dictionary = {} # dungeon_id -> bgm_key
 
 var muted: bool = false
 var bgm_volume_db: float = -8.0
@@ -40,6 +52,7 @@ var _sfx_idx: int = 0
 var _stream_cache: Dictionary = {}
 
 func _ready() -> void:
+	load_map_bgm_config()
 	_bgm_player = AudioStreamPlayer.new()
 	_bgm_player.volume_db = bgm_volume_db
 	add_child(_bgm_player)
@@ -49,7 +62,43 @@ func _ready() -> void:
 		add_child(sp)
 		_sfx_pool.append(sp)
 
+static func load_map_bgm_config() -> void:
+	map_bgm_overrides.clear()
+	for path in [DEFAULT_MAP_BGM_CONFIG_PATH, USER_MAP_BGM_CONFIG_PATH]:
+		if not FileAccess.file_exists(path):
+			continue
+		var txt := FileAccess.get_file_as_string(path)
+		var parsed = JSON.parse_string(txt)
+		if typeof(parsed) == TYPE_DICTIONARY:
+			var ov: Dictionary = parsed.get("overrides", {})
+			for k in ov.keys():
+				var bgm_k := String(ov[k])
+				if BGM_PATHS.has(bgm_k):
+					map_bgm_overrides[String(k)] = bgm_k
+
+static func save_map_bgm_config(path: String = USER_MAP_BGM_CONFIG_PATH) -> bool:
+	var payload := {"version": 1, "overrides": map_bgm_overrides.duplicate()}
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string(JSON.stringify(payload, "  ") + "\n")
+	f.close()
+	return true
+
+static func set_map_bgm_override(dungeon_id: String, bgm_key: String) -> bool:
+	if dungeon_id == "" or not BGM_PATHS.has(bgm_key):
+		return false
+	map_bgm_overrides[dungeon_id] = bgm_key
+	return true
+
+static func clear_map_bgm_override(dungeon_id: String) -> void:
+	map_bgm_overrides.erase(dungeon_id)
+
 static func resolve_bgm_for_location(dungeon_id: String, dungeon_group: String = "") -> String:
+	if map_bgm_overrides.has(dungeon_id):
+		var ov_key: String = String(map_bgm_overrides[dungeon_id])
+		if BGM_PATHS.has(ov_key):
+			return ov_key
 	if dungeon_id == "kingdom" or dungeon_id == "":
 		return "kingdom"
 	if dungeon_id == "dimentia":
@@ -68,6 +117,11 @@ func set_bgm_volume_linear(val: float) -> void:
 	bgm_volume_db = -60.0 if clamped <= 0.01 else linear_to_db(clamped * 0.5)
 	if _bgm_player != null:
 		_bgm_player.volume_db = bgm_volume_db
+
+func stop_bgm() -> void:
+	current_bgm_key = ""
+	if _bgm_player != null:
+		_bgm_player.stop()
 
 func load_audio_stream(res_path: String) -> AudioStream:
 	if _stream_cache.has(res_path):

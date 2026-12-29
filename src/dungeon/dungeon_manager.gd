@@ -207,42 +207,22 @@ func _generate_dungeon_floor(d: Dictionary, floor_num: int) -> GameModels.FloorD
 				f.add_ground_item(p, iid, 1, "GROUND")
 		return f
 
-	# ランダム生成マップ（§15, §20）
-	var rooms: Array = []
-	var room_target: int = 5
-	for _attempt in range(28):
-		if rooms.size() >= room_target:
-			break
-		var rw: int = local_rng.randi_range(4, 7)
-		var rh: int = local_rng.randi_range(4, 6)
-		var rx: int = local_rng.randi_range(1, maxi(1, f.width - rw - 2))
-		var ry: int = local_rng.randi_range(1, maxi(1, f.height - rh - 2))
-		var rect := Rect2i(rx, ry, rw, rh)
-		var overlap: bool = false
-		for other in rooms:
-			if rect.grow(1).intersects(other):
-				overlap = true
-				break
-		if not overlap:
-			_carve_rect(f, rect)
-			rooms.append(rect)
-	if rooms.is_empty():
-		var fallback := Rect2i(2, 2, f.width - 4, f.height - 4)
-		_carve_rect(f, fallback)
-		rooms.append(fallback)
-	for i in range(1, rooms.size()):
-		var prev_c: Vector2i = rooms[i - 1].get_center()
-		var cur_c: Vector2i = rooms[i].get_center()
-		_carve_corridor(f, prev_c, cur_c)
+	# 多様なランダム生成スタイル（ROOMS / CAVERN / MAZE / ARENA / CROSS）で毎回違った構造にする
+	var style: String = choose_gen_style(d, floor_num, local_rng)
+	var rooms: Array = _carve_floor_by_style(f, style, local_rng)
 
 	var first_center: Vector2i = rooms[0].get_center()
 	var last_center: Vector2i = rooms[rooms.size() - 1].get_center()
 	if first_center == last_center and f.width > 6:
 		last_center = Vector2i(f.width - 3, f.height - 3)
+	if not f.is_walkable(first_center):
+		first_center = _find_first_walkable(f)
+	if not f.is_walkable(last_center) or last_center == first_center:
+		last_center = _pick_walkable_tile(f, local_rng, first_center)
 	f.up_stairs = first_center
 	if not is_inf:
 		f.set_tile(f.up_stairs, 3) # dimentiaは帰還アイテム前提で上り階段なし（§23）
-	if is_inf or floor_num < int(d["floors"]):
+	if (is_inf or floor_num < int(d["floors"])) and last_center.x >= 0:
 		f.down_stairs = last_center
 		f.set_tile(f.down_stairs, 2)
 
@@ -274,6 +254,141 @@ func _generate_dungeon_floor(d: Dictionary, floor_num: int) -> GameModels.FloorD
 				cnt = 2
 			f.add_ground_item(ip, iid, cnt, "GROUND")
 	return f
+
+const GEN_STYLES: Array = ["ROOMS", "CAVERN", "MAZE", "ARENA", "CROSS"]
+
+static func choose_gen_style(d: Dictionary, floor_num: int, local_rng: RandomNumberGenerator) -> String:
+	var explicit: String = String(d.get("gen_style", ""))
+	if GEN_STYLES.has(explicit):
+		return explicit
+	var did: String = String(d.get("id", ""))
+	if bool(d.get("is_infinite", false)):
+		return String(GEN_STYLES[(floor_num - 1) % GEN_STYLES.size()])
+	if did in ["mine_dungeon", "ice_cave", "volcano", "rust_quarry", "amber_tunnel"]:
+		return "CAVERN"
+	if did in ["night_citadel", "ancient_ruin", "star_well", "abyss_rift"]:
+		return "MAZE"
+	if did in ["swarm_valley", "metal_canyon", "dragon_nest", "crown_sanctum"]:
+		return "ARENA"
+	if did in ["forest", "fog_marsh", "frost_spire", "mushroom_wood"]:
+		return "CROSS"
+	# 序盤やその他ランダムダンジョンも階層×シードで変化をつける
+	return String(GEN_STYLES[local_rng.randi_range(0, GEN_STYLES.size() - 1)])
+
+func preview_floor_with_style(style: String, w: int = 20, h: int = 14, seed_val: int = 1234) -> GameModels.FloorData:
+	var f := GameModels.FloorData.new()
+	f.dungeon_id = "preview_%s" % style.to_lower()
+	f.floor_num = 1
+	f.width = w
+	f.height = h
+	f.tiles.resize(w * h)
+	f.tiles.fill(1)
+	var lr := RandomNumberGenerator.new()
+	lr.seed = seed_val
+	var rooms := _carve_floor_by_style(f, style, lr)
+	f.up_stairs = rooms[0].get_center()
+	f.down_stairs = rooms[rooms.size() - 1].get_center()
+	if f.up_stairs == f.down_stairs:
+		f.down_stairs = _pick_walkable_tile(f, lr, f.up_stairs)
+	f.set_tile(f.up_stairs, 3)
+	if f.down_stairs.x >= 0:
+		f.set_tile(f.down_stairs, 2)
+	return f
+
+func _carve_floor_by_style(f: GameModels.FloorData, style: String, local_rng: RandomNumberGenerator) -> Array:
+	var rooms: Array = []
+	match style:
+		"CAVERN":
+			# セルオートマトン風オーガニック洞窟
+			for y in range(2, f.height - 2):
+				for x in range(2, f.width - 2):
+					f.set_tile(Vector2i(x, y), 0 if local_rng.randf() < 0.56 else 1)
+			for _pass in range(2):
+				var next_tiles := f.tiles.duplicate()
+				for y in range(1, f.height - 1):
+					for x in range(1, f.width - 1):
+						var wall_cnt: int = 0
+						for dy in range(-1, 2):
+							for dx in range(-1, 2):
+								if f.get_tile(Vector2i(x + dx, y + dy)) == 1:
+									wall_cnt += 1
+						next_tiles[f.idx(Vector2i(x, y))] = 1 if wall_cnt >= 5 else 0
+				f.tiles = next_tiles
+			# 確実な連結確保のため2室＋曲線通路を保証
+			var r1 := Rect2i(2, 2, 4, 4)
+			var r2 := Rect2i(maxi(2, f.width - 6), maxi(2, f.height - 6), 4, 4)
+			_carve_rect(f, r1)
+			_carve_rect(f, r2)
+			_carve_corridor(f, r1.get_center(), r2.get_center())
+			rooms.append(r1)
+			rooms.append(r2)
+		"MAZE":
+			# 狭い回廊・迷宮型（位置交換や通路戦が活きる §28）
+			var grid_pts: Array = []
+			for gy in range(2, f.height - 2, 4):
+				for gx in range(2, f.width - 2, 5):
+					var rm := Rect2i(gx, gy, mini(3, f.width - gx - 1), mini(2, f.height - gy - 1))
+					_carve_rect(f, rm)
+					grid_pts.append(rm)
+			if grid_pts.is_empty():
+				var fb := Rect2i(2, 2, f.width - 4, f.height - 4)
+				_carve_rect(f, fb)
+				grid_pts.append(fb)
+			for i in range(1, grid_pts.size()):
+				var prev_idx: int = maxi(0, i - (1 if local_rng.randf() < 0.7 else 2))
+				_carve_corridor(f, grid_pts[prev_idx].get_center(), grid_pts[i].get_center())
+			rooms = grid_pts
+		"ARENA":
+			# 大広間＋戦略的石柱（大群戦・範囲技向け §11）
+			var hall := Rect2i(2, 2, f.width - 4, f.height - 4)
+			_carve_rect(f, hall)
+			for py in range(4, f.height - 4, 4):
+				for px in range(5, f.width - 5, 5):
+					if local_rng.randf() < 0.75:
+						f.set_tile(Vector2i(px, py), 1)
+			rooms.append(Rect2i(2, 2, 3, 3))
+			rooms.append(Rect2i(maxi(2, f.width - 5), maxi(2, f.height - 5), 3, 3))
+		"CROSS":
+			# 中央ハブ部屋＋十字分岐4翼
+			var cx: int = int(f.width / 2)
+			var cy: int = int(f.height / 2)
+			var hub := Rect2i(maxi(2, cx - 3), maxi(2, cy - 2), 6, 4)
+			var north := Rect2i(maxi(2, cx - 2), 1, 4, 3)
+			var south := Rect2i(maxi(2, cx - 2), maxi(1, f.height - 4), 4, 3)
+			var west := Rect2i(1, maxi(2, cy - 2), 4, 4)
+			var east := Rect2i(maxi(1, f.width - 5), maxi(2, cy - 2), 4, 4)
+			for r in [hub, north, south, west, east]:
+				_carve_rect(f, r)
+				_carve_corridor(f, hub.get_center(), r.get_center())
+			rooms = [west, east, north, south, hub]
+		_:
+			# ROOMS: 部屋数・サイズをランダム化したクラシック複数部屋
+			var room_target: int = local_rng.randi_range(4, 7)
+			for _attempt in range(32):
+				if rooms.size() >= room_target:
+					break
+				var rw: int = local_rng.randi_range(4, 7)
+				var rh: int = local_rng.randi_range(4, 6)
+				var rx: int = local_rng.randi_range(1, maxi(1, f.width - rw - 2))
+				var ry: int = local_rng.randi_range(1, maxi(1, f.height - rh - 2))
+				var rect := Rect2i(rx, ry, rw, rh)
+				var overlap: bool = false
+				for other in rooms:
+					if rect.grow(1).intersects(other):
+						overlap = true
+						break
+				if not overlap:
+					_carve_rect(f, rect)
+					rooms.append(rect)
+			if rooms.is_empty():
+				var fallback := Rect2i(2, 2, f.width - 4, f.height - 4)
+				_carve_rect(f, fallback)
+				rooms.append(fallback)
+			for i in range(1, rooms.size()):
+				var prev_c: Vector2i = rooms[i - 1].get_center()
+				var cur_c: Vector2i = rooms[i].get_center()
+				_carve_corridor(f, prev_c, cur_c)
+	return rooms
 
 func _carve_rect(f: GameModels.FloorData, rect: Rect2i) -> void:
 	for y in range(rect.position.y, rect.position.y + rect.size.y):

@@ -23,6 +23,7 @@ func _init() -> void:
 	_test_sample_dot_project_json_v2_and_facing()
 	_test_king_unique_skills_fx_and_balance()
 	_test_audio_assets_and_mapping()
+	_test_dev_tools_and_dungeon_variety()
 	print("=== 結果: PASS=%d / FAIL=%d ===" % [passed, failed])
 	quit(0 if failed == 0 else 1)
 
@@ -671,3 +672,44 @@ func _test_audio_assets_and_mapping() -> void:
 	_check(AudioManager.resolve_bgm_for_location("meadow", "序盤") == "dungeon_meadow", "サウンド: 序盤ダンジョンBGM解決")
 	_check(AudioManager.resolve_bgm_for_location("mine_dungeon", "中盤") == "dungeon_deep", "サウンド: 深層ダンジョンBGM解決")
 	_check(AudioManager.resolve_bgm_for_location("dimentia", "無限") == "dungeon_dimentia", "サウンド: dimentia BGM解決")
+
+func _test_dev_tools_and_dungeon_variety() -> void:
+	# 1. 5種類の生成スタイルがそれぞれ有効かつ互いに異なる地形を生成すること
+	var st := GameState.new()
+	var dm := DungeonManager.new(st)
+	var signatures: Dictionary = {}
+	for style in DungeonManager.GEN_STYLES:
+		var fl := dm.preview_floor_with_style(String(style), 20, 14, 12345)
+		var walkable_cnt: int = 0
+		var sig: String = ""
+		for i in range(fl.tiles.size()):
+			var tv: int = int(fl.tiles[i])
+			if tv != 1:
+				walkable_cnt += 1
+			sig += str(tv)
+		_check(walkable_cnt >= 20 and fl.is_walkable(fl.up_stairs) and fl.is_walkable(fl.down_stairs), "ダンジョン生成(%s): 有効な階段と通行可能領域あり" % style)
+		signatures[sig] = true
+	_check(signatures.size() == DungeonManager.GEN_STYLES.size(), "ダンジョン生成: 5スタイルすべて異なる構造を生成")
+
+	# dimentia は階層ごとにスタイルが切り替わる
+	var dim := GameCatalog.get_dungeon_by_id("dimentia")
+	var rng := RandomNumberGenerator.new()
+	var s1 := DungeonManager.choose_gen_style(dim, 1, rng)
+	var s2 := DungeonManager.choose_gen_style(dim, 2, rng)
+	_check(s1 != s2, "ダンジョン生成: dimentiaは階層ごとに構造スタイルが変化")
+
+	# 2. マップ別BGMオーバーライドの保存・読込・解除
+	var test_cfg := "user://test_map_audio_config.json"
+	AudioManager.set_map_bgm_override("meadow", "dungeon_deep")
+	_check(AudioManager.resolve_bgm_for_location("meadow", "序盤") == "dungeon_deep", "開発者ツール: マップBGMオーバーライド適用")
+	_check(AudioManager.save_map_bgm_config(test_cfg), "開発者ツール: マップBGM設定JSON保存")
+	AudioManager.clear_map_bgm_override("meadow")
+	_check(AudioManager.resolve_bgm_for_location("meadow", "序盤") == "dungeon_meadow", "開発者ツール: オーバーライド解除で既定BGMへ復帰")
+
+	# 3. カスタムマップ設計JSONの往復保存・読込
+	var custom_fl := dm.preview_floor_with_style("CROSS", 16, 12, 999)
+	custom_fl.set_tile(Vector2i(2, 2), 4)
+	var map_path := "user://test_custom_map.json"
+	_check(DevToolsPanel.save_floor_to_json(custom_fl, map_path), "開発者ツール: カスタムマップJSON保存")
+	var loaded_fl := DevToolsPanel.load_floor_from_json(map_path)
+	_check(loaded_fl != null and loaded_fl.width == 16 and loaded_fl.height == 12 and loaded_fl.get_tile(Vector2i(2, 2)) == 4, "開発者ツール: カスタムマップJSON読込一致")
