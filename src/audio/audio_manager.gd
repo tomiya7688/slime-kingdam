@@ -118,6 +118,23 @@ func set_bgm_volume_linear(val: float) -> void:
 	if _bgm_player != null:
 		_bgm_player.volume_db = bgm_volume_db
 
+func get_bgm_volume_linear() -> float:
+	if bgm_volume_db <= -59.0:
+		return 0.0
+	return clampf(db_to_linear(bgm_volume_db) / 0.5, 0.0, 1.0)
+
+func set_sfx_volume_linear(val: float) -> void:
+	var clamped: float = clampf(val, 0.0, 1.0)
+	sfx_volume_db = -60.0 if clamped <= 0.01 else linear_to_db(clamped * 0.8)
+	for sp in _sfx_pool:
+		if sp != null:
+			sp.volume_db = sfx_volume_db
+
+func get_sfx_volume_linear() -> float:
+	if sfx_volume_db <= -59.0:
+		return 0.0
+	return clampf(db_to_linear(sfx_volume_db) / 0.8, 0.0, 1.0)
+
 func stop_bgm() -> void:
 	current_bgm_key = ""
 	if _bgm_player != null:

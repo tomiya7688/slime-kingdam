@@ -25,6 +25,7 @@ func _init() -> void:
 	_test_audio_assets_and_mapping()
 	_test_dev_tools_and_dungeon_variety()
 	_test_fixed_maps_and_poyo_animation()
+	_test_encyclopedia_and_audio_volume()
 	print("=== 結果: PASS=%d / FAIL=%d ===" % [passed, failed])
 	quit(0 if failed == 0 else 1)
 
@@ -774,3 +775,19 @@ func _test_fixed_maps_and_poyo_animation() -> void:
 	var r_skip := mr.compute_poyo_rect(base, 1, true, false)
 	_check(r_skip == base, "SKIPモード時はぽよぽよ変形せず基準矩形を返す")
 	mr.free()
+
+func _test_encyclopedia_and_audio_volume() -> void:
+	var st := GameState.new()
+	var stats := EncyclopediaPanel.collect_stats(st)
+	_check(int(stats["total_items"]) == GameCatalog.ITEMS.size(), "図鑑統計: 全アイテム数が一致")
+	_check(int(stats["alive_slimes"]) >= 1, "図鑑統計: 生存スライム数を集計")
+	_check(int(stats["known_items"]) >= 1 and int(stats["known_items"]) <= int(stats["total_items"]), "図鑑統計: 既知アイテム登録数が範囲内")
+
+	var am := AudioManager.new()
+	am.set_bgm_volume_linear(0.5)
+	_check(absf(am.get_bgm_volume_linear() - 0.5) < 0.05, "音量設定: BGM音量の設定・取得が一致")
+	am.set_bgm_volume_linear(0.0)
+	_check(am.get_bgm_volume_linear() == 0.0, "音量設定: BGM音量0でミュート相当")
+	am.set_sfx_volume_linear(0.75)
+	_check(absf(am.get_sfx_volume_linear() - 0.75) < 0.05, "音量設定: 効果音音量の設定・取得が一致")
+	am.free()

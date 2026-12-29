@@ -26,6 +26,7 @@ var throw_all_stack: bool = false
 var army_panel: ArmyPanel
 var minigame_panel: WorkMinigamePanel
 var dev_tools_panel: DevToolsPanel
+var encyclopedia_panel: EncyclopediaPanel
 var modal_overlay: PanelContainer
 var modal_vbox: VBoxContainer
 var game_over_dialog: AcceptDialog
@@ -81,6 +82,12 @@ func _build_layout() -> void:
 		mute_btn.text = "音:OFF" if audio.muted else "音:ON"
 	)
 	top_hbox.add_child(mute_btn)
+
+	var vol_btn := Button.new()
+	vol_btn.text = "♪"
+	vol_btn.tooltip_text = "BGM/効果音の音量調整"
+	vol_btn.pressed.connect(func(): _open_audio_settings_menu())
+	top_hbox.add_child(vol_btn)
 
 	view_opt = OptionButton.new()
 	var views_meta := [["視点:RPG(前後左右)", "RPG"], ["視点:上(俯瞰)", "TOP"], ["視点:下(仰視)", "BOTTOM"]]
@@ -288,6 +295,10 @@ func _build_layout() -> void:
 	b_dev.text = "開発者ツール"
 	b_dev.pressed.connect(func(): dev_tools_panel.open_panel("bgm"))
 	menu_grid.add_child(b_dev)
+	var b_enc := Button.new()
+	b_enc.text = "王国図鑑・統計"
+	b_enc.pressed.connect(func(): encyclopedia_panel.open_panel("monsters"))
+	menu_grid.add_child(b_enc)
 	side_vbox.add_child(menu_grid)
 
 	log_label = RichTextLabel.new()
@@ -295,7 +306,7 @@ func _build_layout() -> void:
 	log_label.scroll_following = true
 	side_vbox.add_child(log_label)
 
-	# 軍団パネル・ミニゲーム・開発者ツール・モーダル
+	# 軍団パネル・ミニゲーム・開発者ツール・図鑑・モーダル
 	army_panel = ArmyPanel.new(state, dungeon)
 	army_panel.set_anchors_preset(Control.PRESET_CENTER)
 	army_panel.offset_left = -480
@@ -322,13 +333,19 @@ func _build_layout() -> void:
 	dev_tools_panel.offset_top = -290
 	dev_tools_panel.message_logged.connect(func(msg): _add_log(msg))
 	dev_tools_panel.custom_map_applied.connect(func(fl: GameModels.FloorData):
-		var sp: Vector2i = fl.up_stairs if fl.is_walkable(fl.up_stairs) else Vector2i(1, 1)
+		var sp: Vector2i = fl.spawn_pos if (fl.spawn_pos.x >= 0 and fl.is_walkable(fl.spawn_pos)) else (fl.up_stairs if fl.is_walkable(fl.up_stairs) else Vector2i(1, 1))
 		dungeon.set_custom_floor_for_test(fl, sp)
 		audio.play_bgm_for_dungeon({"id": fl.dungeon_id})
-		_add_log("カスタムマップ「%s」を試遊開始！" % fl.dungeon_id)
+		_add_log("固定マップ「%s」を試遊開始！" % (fl.map_name if fl.map_name != "" else fl.dungeon_id))
 		_refresh_hud()
 	)
 	add_child(dev_tools_panel)
+
+	encyclopedia_panel = EncyclopediaPanel.new(state, sprites)
+	encyclopedia_panel.set_anchors_preset(Control.PRESET_CENTER)
+	encyclopedia_panel.offset_left = -430
+	encyclopedia_panel.offset_top = -280
+	add_child(encyclopedia_panel)
 
 	modal_overlay = PanelContainer.new()
 	modal_overlay.visible = false
@@ -365,7 +382,7 @@ func _build_layout() -> void:
 	add_child(game_over_dialog)
 
 func _on_map_gui_input(event: InputEvent) -> void:
-	if army_panel.visible or minigame_panel.visible or dev_tools_panel.visible or modal_overlay.visible:
+	if army_panel.visible or minigame_panel.visible or dev_tools_panel.visible or encyclopedia_panel.visible or modal_overlay.visible:
 		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		var clicked_tile := renderer.get_tile_at_screen_pos(event.position)
@@ -377,7 +394,7 @@ func _on_map_gui_input(event: InputEvent) -> void:
 		_on_dir_input(dir)
 
 func _unhandled_input(event: InputEvent) -> void:
-	if army_panel.visible or minigame_panel.visible or dev_tools_panel.visible or modal_overlay.visible:
+	if army_panel.visible or minigame_panel.visible or dev_tools_panel.visible or encyclopedia_panel.visible or modal_overlay.visible:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
@@ -536,13 +553,82 @@ func _prepare_modal(title_text: String) -> void:
 	modal_vbox.add_child(h)
 	modal_overlay.visible = true
 
+func _open_audio_settings_menu() -> void:
+	_prepare_modal("音量設定（BGM ＆ 効果音）")
+	var bgm_lbl := Label.new()
+	bgm_lbl.text = "BGM音量: %d%%" % int(round(audio.get_bgm_volume_linear() * 100.0))
+	modal_vbox.add_child(bgm_lbl)
+	var bgm_slider := HSlider.new()
+	bgm_slider.min_value = 0.0
+	bgm_slider.max_value = 1.0
+	bgm_slider.step = 0.05
+	bgm_slider.value = audio.get_bgm_volume_linear()
+	bgm_slider.value_changed.connect(func(v):
+		audio.set_bgm_volume_linear(v)
+		bgm_lbl.text = "BGM音量: %d%%" % int(round(v * 100.0))
+	)
+	modal_vbox.add_child(bgm_slider)
+
+	var sfx_lbl := Label.new()
+	sfx_lbl.text = "効果音音量: %d%%" % int(round(audio.get_sfx_volume_linear() * 100.0))
+	modal_vbox.add_child(sfx_lbl)
+	var sfx_slider := HSlider.new()
+	sfx_slider.min_value = 0.0
+	sfx_slider.max_value = 1.0
+	sfx_slider.step = 0.05
+	sfx_slider.value = audio.get_sfx_volume_linear()
+	sfx_slider.value_changed.connect(func(v):
+		audio.set_sfx_volume_linear(v)
+		sfx_lbl.text = "効果音音量: %d%%" % int(round(v * 100.0))
+	)
+	modal_vbox.add_child(sfx_slider)
+
+	var test_btn := Button.new()
+	test_btn.text = "効果音テスト再生"
+	test_btn.pressed.connect(func(): audio.play_sfx("skill_royal_order"))
+	modal_vbox.add_child(test_btn)
+
 func _open_dungeon_menu() -> void:
-	_prepare_modal("ダンジョン出発（全30ダンジョン＋無限 dimentia）")
+	_prepare_modal("ダンジョン・固定マップ出発（全30ダンジョン＋無限 dimentia）")
 	if not dungeon.is_in_kingdom():
 		var lbl := Label.new()
 		lbl.text = "現在は冒険中です。階段または帰還の結晶で王国へ戻ってください。"
 		modal_vbox.add_child(lbl)
 		return
+	var fx_header := Label.new()
+	fx_header.text = "── 固定マップ（施設・ストーリー重要地点・カスタム） ──"
+	fx_header.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
+	modal_vbox.add_child(fx_header)
+	for fm in FixedMapRepository.list_maps():
+		var cat: String = String(fm["category"])
+		var mid: String = String(fm["map_id"])
+		var fnum: int = int(fm["floor_num"])
+		if cat == "town" and mid == "kingdom":
+			continue
+		if cat == "fixed_dungeon" and mid == "ancient_shrine":
+			continue
+		var fbtn := Button.new()
+		var mark := "★" if bool(fm["is_user"]) else ""
+		fbtn.text = "%s[%s] %s (%s F%d)" % [mark, FixedMapRepository.get_category_label(cat), String(fm["map_name"]), mid, fnum]
+		fbtn.pressed.connect(func():
+			modal_overlay.visible = false
+			if dungeon.enter_fixed_map(mid, fnum):
+				if audio != null:
+					var bgm_key := String(fm.get("bgm_id", ""))
+					if bgm_key != "":
+						audio.play_bgm(bgm_key)
+					else:
+						audio.play_bgm_for_dungeon({"id": mid})
+					audio.play_sfx("stairs")
+				_add_log("固定マップ「%s」へ移動した！" % String(fm["map_name"]))
+				_refresh_hud()
+		)
+		modal_vbox.add_child(fbtn)
+
+	var dg_header := Label.new()
+	dg_header.text = "── 冒険ダンジョン ──"
+	dg_header.add_theme_color_override("font_color", Color(0.58, 0.88, 1.0))
+	modal_vbox.add_child(dg_header)
 	for d in GameCatalog.get_dungeons():
 		var did: String = String(d["id"])
 		var btn := Button.new()
@@ -593,6 +679,19 @@ func _open_facility_detail(fid: String) -> void:
 			minigame_panel.open_mode(mode)
 		)
 		modal_vbox.add_child(m_btn)
+	if fid == "barrack":
+		var hall_btn := Button.new()
+		hall_btn.text = "訓練所・演習場（内装マップ）に入る"
+		hall_btn.pressed.connect(func():
+			modal_overlay.visible = false
+			if dungeon.enter_fixed_map("facility_barrack_hall", 1):
+				if audio != null:
+					audio.play_bgm_for_dungeon({"id": "facility_barrack_hall"})
+					audio.play_sfx("stairs")
+				_add_log("訓練所・演習場に入った！上り階段(E)で王国へ戻れます。")
+				_refresh_hud()
+		)
+		modal_vbox.add_child(hall_btn)
 	if fid == "shop":
 		var sh_btn := Button.new()
 		sh_btn.text = "商店・クエストを開く"
