@@ -56,6 +56,19 @@ static func save_floor_to_json(f: GameModels.FloorData, path: String) -> bool:
 			"respawn_mode": en.respawn_mode if en.respawn_mode != "" else "RESPAWN_ON_REENTRY",
 			"pos": [en.pos.x, en.pos.y],
 		})
+	var evs_arr: Array = []
+	for ev in f.events:
+		var evp: Vector2i = ev["pos"]
+		evs_arr.append({
+			"event_id": String(ev.get("event_id", "")),
+			"pos": [evp.x, evp.y],
+			"kind": String(ev.get("kind", "dialogue")),
+			"once": bool(ev.get("once", false)),
+			"title": String(ev.get("title", "")),
+			"text": String(ev.get("text", "")),
+			"reward_gold": int(ev.get("reward_gold", 0)),
+			"reward_items": ev.get("reward_items", {}).duplicate(),
+		})
 	var sp: Vector2i = f.spawn_pos if f.spawn_pos.x >= 0 else f.up_stairs
 	var payload := {
 		"version": 2,
@@ -74,6 +87,7 @@ static func save_floor_to_json(f: GameModels.FloorData, path: String) -> bool:
 		"landmark_tiles": lm_arr,
 		"fixed_items": items_arr,
 		"fixed_spawns": spawns_arr,
+		"events": evs_arr,
 	}
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null:
@@ -143,6 +157,20 @@ static func load_floor_from_json(path: String, state: GameState = null) -> GameM
 		var ep_arr: Array = sp_raw.get("pos", [1, 1])
 		enemy.pos = Vector2i(int(ep_arr[0]), int(ep_arr[1]))
 		f.enemies.append(enemy)
+	for ev_raw in parsed.get("events", []):
+		if typeof(ev_raw) != TYPE_DICTIONARY:
+			continue
+		var ev_pos: Array = ev_raw.get("pos", [1, 1])
+		f.events.append({
+			"event_id": String(ev_raw.get("event_id", "")),
+			"pos": Vector2i(int(ev_pos[0]), int(ev_pos[1])),
+			"kind": String(ev_raw.get("kind", "dialogue")),
+			"once": bool(ev_raw.get("once", false)),
+			"title": String(ev_raw.get("title", "")),
+			"text": String(ev_raw.get("text", "")),
+			"reward_gold": int(ev_raw.get("reward_gold", 0)),
+			"reward_items": ev_raw.get("reward_items", {}).duplicate(),
+		})
 	return f
 
 static func list_maps() -> Array:

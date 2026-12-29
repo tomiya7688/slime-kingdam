@@ -833,3 +833,17 @@ func _test_encyclopedia_and_audio_volume() -> void:
 	var to := TitleOverlay.new(true)
 	_check(to.has_save and to.visible, "タイトル画面: セーブ有り状態で生成可能")
 	to.free()
+
+	# 固定マップイベント（会話碑文・宝箱・once永続化）
+	_check(dm.enter_fixed_map("story_crown_sanctum", 1) and dm.current_floor.events.size() >= 2, "イベント: 王冠の記憶の間にイベント2件以上配置")
+	var chest_ev := dm.current_floor.find_event_near(Vector2i(14, 3), 0)
+	_check(not chest_ev.is_empty() and String(chest_ev["kind"]) == "chest", "イベント: 指定座標で宝箱イベント検出")
+	var prev_gold: int = st.gold
+	var er1 := st.trigger_map_event(chest_ev)
+	_check(bool(er1["ok"]) and st.gold == prev_gold + 100, "イベント: 宝箱で報酬ゴールド獲得")
+	var er2 := st.trigger_map_event(chest_ev)
+	_check(not bool(er2["ok"]) and bool(er2["already_done"]), "イベント: once=true宝箱は重複獲得不可")
+	var ev_save := st.to_save_dict()
+	var st3 := GameState.new()
+	st3.from_save_dict(ev_save)
+	_check(bool(st3.triggered_events.get("sanctum_chest_01", false)), "イベント: triggered_eventsがセーブ/ロードで永続化")

@@ -34,6 +34,14 @@ for path in files:
     else:
         print(f"ERROR {path}: spawn_pos {sp} out of bounds")
         errors += 1
+    for ev in data.get("events", []):
+        ep = ev.get("pos", [-1, -1])
+        if not (0 <= ep[0] < w and 0 <= ep[1] < h):
+            print(f"ERROR {path}: event pos {ep} out of bounds")
+            errors += 1
+        if ev.get("kind", "") not in ("dialogue", "chest"):
+            print(f"ERROR {path}: invalid event kind '{ev.get('kind')}'")
+            errors += 1
 
 print(f"Checked {len(files)} fixed map JSONs (errors={errors})")
 sys.exit(1 if errors else 0)

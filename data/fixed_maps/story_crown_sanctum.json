@@ -342,5 +342,35 @@
         5
       ]
     }
+  ],
+  "events": [
+    {
+      "event_id": "sanctum_monument",
+      "pos": [
+        9,
+        6
+      ],
+      "kind": "dialogue",
+      "once": false,
+      "title": "王冠の記憶の碑文",
+      "text": "『初代スライム王はこの地で仲間を集め、無限の迷宮 dimentia へと旅立った。\n倒したスライムは王冠の導きで最後尾に加わり、王を支える力となる。』",
+      "reward_gold": 0,
+      "reward_items": {}
+    },
+    {
+      "event_id": "sanctum_chest_01",
+      "pos": [
+        14,
+        3
+      ],
+      "kind": "chest",
+      "once": true,
+      "title": "王冠の宝箱",
+      "text": "古代の輝きを放つ宝箱を開けた！",
+      "reward_gold": 100,
+      "reward_items": {
+        "herb": 2
+      }
+    }
   ]
 }

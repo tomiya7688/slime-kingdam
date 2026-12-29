@@ -331,5 +331,36 @@
       ]
     }
   ],
-  "fixed_spawns": []
+  "fixed_spawns": [],
+  "events": [
+    {
+      "event_id": "archive_lore_01",
+      "pos": [
+        9,
+        4
+      ],
+      "kind": "dialogue",
+      "once": false,
+      "title": "王立書庫・古文書",
+      "text": "『無限迷宮 dimentia は上り階段を持たぬ。帰還の結晶なくして戻ることはできぬ。\nまた魔力結晶・王家の紋章片・特殊触媒・魔力合金はそれぞれ定められた入手経路でのみ得られる。』",
+      "reward_gold": 0,
+      "reward_items": {}
+    },
+    {
+      "event_id": "archive_chest_01",
+      "pos": [
+        16,
+        3
+      ],
+      "kind": "chest",
+      "once": true,
+      "title": "書庫の封印箱",
+      "text": "古い棚の奥から研究用の素材箱を見つけた！",
+      "reward_gold": 0,
+      "reward_items": {
+        "iron_ore": 2,
+        "ice_crystal": 1
+      }
+    }
+  ]
 }

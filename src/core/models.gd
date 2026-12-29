@@ -300,6 +300,14 @@ class FloorData:
 	var ground_items: Array = [] # Array of {"pos": Vector2i, "item_id": String, "count": int, "source": String}
 	var facility_tiles: Dictionary = {} # Vector2i -> facility_id
 	var landmark_tiles: Dictionary = {} # Vector2i -> landmark_id (throne/board/storage/plaza)
+	var events: Array = [] # Array of {"event_id", "pos": Vector2i, "kind": "dialogue"|"chest", "once": bool, "title", "text", "reward_gold", "reward_items"}
+
+	func find_event_near(p: Vector2i, max_dist: int = 1) -> Dictionary:
+		for ev in events:
+			var ep: Vector2i = ev["pos"]
+			if maxi(absi(ep.x - p.x), absi(ep.y - p.y)) <= max_dist:
+				return ev
+		return {}
 
 	func in_bounds(p: Vector2i) -> bool:
 		return p.x >= 0 and p.y >= 0 and p.x < width and p.y < height

@@ -372,5 +372,22 @@
         7
       ]
     }
+  ],
+  "events": [
+    {
+      "event_id": "shrine_f3_chest",
+      "pos": [
+        16,
+        4
+      ],
+      "kind": "chest",
+      "once": true,
+      "title": "祠最奥の宝箱",
+      "text": "古代の祠の最奥で輝く宝物を発見した！",
+      "reward_gold": 150,
+      "reward_items": {
+        "herb": 2
+      }
+    }
   ]
 }

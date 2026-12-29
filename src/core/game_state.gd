@@ -12,6 +12,7 @@ var gold: int = 120
 var known_items: Dictionary = {} # item_id -> true（帰還時に登録 §18）
 var lifetime_acquired: Dictionary = {} # archetype_id -> 累計加入数（死亡しても減らない §5, §6）
 var defeated_fixed_spawns: Dictionary = {} # spawn_uid -> true（固定出現の討伐記録 §21）
+var triggered_events: Dictionary = {} # event_id -> true（固定マップの初回会話・宝箱）
 var completed_quests: Dictionary = {} # quest_id -> true
 var deepest_dimentia_floor: int = 0
 var turn_count: int = 0
@@ -37,6 +38,7 @@ func init_new_game() -> void:
 	known_items.clear()
 	lifetime_acquired.clear()
 	defeated_fixed_spawns.clear()
+	triggered_events.clear()
 	completed_quests.clear()
 	deepest_dimentia_floor = 0
 	turn_count = 0
@@ -550,6 +552,7 @@ func to_save_dict() -> Dictionary:
 		"known_items": known_items.duplicate(),
 		"lifetime_acquired": lifetime_acquired.duplicate(),
 		"defeated_fixed_spawns": defeated_fixed_spawns.duplicate(),
+		"triggered_events": triggered_events.duplicate(),
 		"completed_quests": completed_quests.duplicate(),
 		"deepest_dimentia_floor": deepest_dimentia_floor,
 		"turn_count": turn_count,
@@ -579,6 +582,7 @@ func from_save_dict(d: Dictionary) -> void:
 	known_items = d.get("known_items", {}).duplicate()
 	lifetime_acquired = d.get("lifetime_acquired", {}).duplicate()
 	defeated_fixed_spawns = d.get("defeated_fixed_spawns", {}).duplicate()
+	triggered_events = d.get("triggered_events", {}).duplicate()
 	completed_quests = d.get("completed_quests", {}).duplicate()
 	deepest_dimentia_floor = int(d.get("deepest_dimentia_floor", 0))
 	turn_count = int(d.get("turn_count", 0))
@@ -589,6 +593,40 @@ func from_save_dict(d: Dictionary) -> void:
 	group_tactic = String(d.get("group_tactic", "BALANCE"))
 	party_presets = d.get("party_presets", {}).duplicate(true)
 	rng_state = int(d.get("rng_state", 123456789))
+
+func trigger_map_event(ev: Dictionary) -> Dictionary:
+	var eid: String = String(ev.get("event_id", ""))
+	var is_once: bool = bool(ev.get("once", false))
+	var kind: String = String(ev.get("kind", "dialogue"))
+	if is_once and eid != "" and bool(triggered_events.get(eid, false)):
+		return {"ok": false, "already_done": true, "title": String(ev.get("title", "")), "text": "すでに確認済みだ。", "msg": "ここはすでに調べた。"}
+	if eid != "" and is_once:
+		triggered_events[eid] = true
+	var g: int = int(ev.get("reward_gold", 0))
+	var items_dict: Dictionary = ev.get("reward_items", {})
+	var rewards: Array = []
+	if g > 0:
+		gold += g
+		rewards.append("%dG" % g)
+	for iid in items_dict.keys():
+		var cnt: int = int(items_dict[iid])
+		if cnt > 0:
+			var src_tag: String = "GROUND" if GameCatalog.is_source_allowed(String(iid), "GROUND") else "QUEST"
+			grant_item_to_storage(String(iid), cnt, src_tag)
+			known_items[String(iid)] = true
+			rewards.append("%s x%d" % [GameCatalog.get_item_name(String(iid)), cnt])
+	var text_out: String = String(ev.get("text", ""))
+	if not rewards.is_empty():
+		text_out += "\n\n【獲得】" + " / ".join(rewards)
+	var title_out: String = String(ev.get("title", "宝箱" if kind == "chest" else "碑文"))
+	return {
+		"ok": true,
+		"already_done": false,
+		"kind": kind,
+		"title": title_out,
+		"text": text_out,
+		"msg": "%sを調べた！" % title_out + ("（" + ", ".join(rewards) + "）" if not rewards.is_empty() else ""),
+	}
 
 func save_snapshot_in_memory() -> void:
 	last_save_json = JSON.stringify(to_save_dict())

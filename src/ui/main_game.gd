@@ -470,9 +470,23 @@ func _unhandled_input(event: InputEvent) -> void:
 					_refresh_hud()
 
 func _on_interact_or_stairs() -> void:
+	var f := dungeon.current_floor
+	var kp: Vector2i = state.king.pos
+	if not dungeon.is_in_kingdom() and f != null and not f.events.is_empty():
+		var ev_hit := f.find_event_near(kp, 1)
+		if not ev_hit.is_empty():
+			var ev_res := state.trigger_map_event(ev_hit)
+			_add_log(String(ev_res["msg"]))
+			if audio != null:
+				audio.play_sfx("quest_complete" if bool(ev_res["ok"]) and String(ev_res.get("kind", "")) == "chest" else "ui_click")
+			_prepare_modal(String(ev_res["title"]))
+			var ev_lbl := Label.new()
+			ev_lbl.text = String(ev_res["text"])
+			ev_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			modal_vbox.add_child(ev_lbl)
+			_refresh_hud()
+			return
 	if dungeon.is_in_kingdom():
-		var f := dungeon.current_floor
-		var kp: Vector2i = state.king.pos
 		if f.get_tile(kp) == 4:
 			_open_dungeon_menu()
 			return

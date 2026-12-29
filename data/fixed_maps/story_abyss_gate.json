@@ -414,5 +414,20 @@
         4
       ]
     }
+  ],
+  "events": [
+    {
+      "event_id": "abyss_warning",
+      "pos": [
+        10,
+        11
+      ],
+      "kind": "dialogue",
+      "once": false,
+      "title": "深淵の門の警告碑",
+      "text": "『この先に待つアビスロードは生半可な軍団では太刀打ちできぬ。\n民家で体力を高め、訓練所で鍛え、王者の号令で仲間を奮い立たせよ。』",
+      "reward_gold": 0,
+      "reward_items": {}
+    }
   ]
 }

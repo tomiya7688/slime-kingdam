@@ -392,6 +392,27 @@ func _draw() -> void:
 		if cnt > 1:
 			draw_string(font, rect_i.position + Vector2(ts * 0.36, ts * 0.66), str(cnt), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color.WHITE)
 
+	# 固定マップイベント（会話碑文・宝箱マーカー）
+	for ev in f.events:
+		var evp: Vector2i = ev["pos"]
+		if evp.x < min_x or evp.x > max_x or evp.y < min_y or evp.y > max_y:
+			continue
+		var ev_id: String = String(ev.get("event_id", ""))
+		var ev_once: bool = bool(ev.get("once", false))
+		var ev_done: bool = ev_once and ev_id != "" and bool(state.triggered_events.get(ev_id, false))
+		var bob: float = sin(poyo_time * 4.2 + float(evp.x + evp.y)) * 2.5 if (poyo_enabled and playback_speed != "SKIP" and not ev_done) else 0.0
+		var ep_px := origin + Vector2(evp) * ts + Vector2(ts * 0.16, ts * 0.12 + bob)
+		var ev_kind: String = String(ev.get("kind", "dialogue"))
+		if ev_kind == "chest":
+			var c_col := Color(0.45, 0.40, 0.35) if ev_done else Color(0.95, 0.72, 0.18)
+			draw_rect(Rect2(ep_px, Vector2(ts * 0.68, ts * 0.56)), c_col)
+			draw_rect(Rect2(ep_px, Vector2(ts * 0.68, ts * 0.56)), Color(0.25, 0.16, 0.06), false, 1.5)
+			draw_string(font, ep_px + Vector2(4, ts * 0.44), "済" if ev_done else "宝", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
+		else:
+			var d_col := Color(0.45, 0.52, 0.62) if ev_done else Color(1.0, 0.92, 0.32)
+			draw_rect(Rect2(ep_px + Vector2(3, 0), Vector2(ts * 0.52, ts * 0.56)), Color(0.08, 0.12, 0.22, 0.85))
+			draw_string(font, ep_px + Vector2(8, ts * 0.44), "!", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, d_col)
+
 	# 敵描画（6方向ドット絵＋スライムはぽよぽよ伸縮アニメーション）
 	for e in f.enemies:
 		var e_alive: bool = bool(visual_enemy_alive.get(e.uid, e.alive)) if has_visual_snapshot else e.alive
