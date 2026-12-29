@@ -15,6 +15,9 @@ var defeated_fixed_spawns: Dictionary = {} # spawn_uid -> true（固定出現の
 var completed_quests: Dictionary = {} # quest_id -> true
 var deepest_dimentia_floor: int = 0
 var turn_count: int = 0
+var total_kills: int = 0
+var total_recruits: int = 0
+var total_expeditions: int = 0
 var facilities: Dictionary = {} # facility_id -> {"level": int, "progress": int}
 var group_tactic: String = "BALANCE" # BALANCE / AGGRESSIVE / GUARD / ALIGN
 var party_presets: Dictionary = {} # slot_key -> Array of uid
@@ -37,6 +40,9 @@ func init_new_game() -> void:
 	completed_quests.clear()
 	deepest_dimentia_floor = 0
 	turn_count = 0
+	total_kills = 0
+	total_recruits = 0
+	total_expeditions = 0
 	gold = 120
 	group_tactic = "BALANCE"
 	party_presets.clear()
@@ -547,6 +553,9 @@ func to_save_dict() -> Dictionary:
 		"completed_quests": completed_quests.duplicate(),
 		"deepest_dimentia_floor": deepest_dimentia_floor,
 		"turn_count": turn_count,
+		"total_kills": total_kills,
+		"total_recruits": total_recruits,
+		"total_expeditions": total_expeditions,
 		"facilities": facilities.duplicate(true),
 		"group_tactic": group_tactic,
 		"party_presets": party_presets.duplicate(true),
@@ -573,6 +582,9 @@ func from_save_dict(d: Dictionary) -> void:
 	completed_quests = d.get("completed_quests", {}).duplicate()
 	deepest_dimentia_floor = int(d.get("deepest_dimentia_floor", 0))
 	turn_count = int(d.get("turn_count", 0))
+	total_kills = int(d.get("total_kills", 0))
+	total_recruits = int(d.get("total_recruits", 0))
+	total_expeditions = int(d.get("total_expeditions", 0))
 	facilities = d.get("facilities", {}).duplicate(true)
 	group_tactic = String(d.get("group_tactic", "BALANCE"))
 	party_presets = d.get("party_presets", {}).duplicate(true)

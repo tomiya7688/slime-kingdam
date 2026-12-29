@@ -43,6 +43,7 @@ func enter_kingdom() -> void:
 
 func enter_dungeon(dungeon_id: String, seed_override: int = -1, start_floor: int = 1) -> void:
 	current_dungeon_id = dungeon_id
+	state.total_expeditions += 1
 	visited_floors.clear()
 	state.apply_home_rest_bonuses(true)
 	if seed_override >= 0:

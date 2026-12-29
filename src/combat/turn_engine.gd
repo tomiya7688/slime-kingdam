@@ -613,6 +613,7 @@ func _handle_enemy_defeat(killer: GameModels.SlimeUnit, enemy: GameModels.SlimeU
 		var k_up: int = state.king.add_exp(maxi(1, int(enemy.exp_reward / 4)))
 		if k_up > 0:
 			msg += " 王様はLv%dになった！" % state.king.level
+	state.total_kills += 1
 	_emit("enemy_dead", msg, {"uid": enemy.uid, "pos": enemy.pos})
 
 	# 通常ドロップ
@@ -651,6 +652,7 @@ func _handle_enemy_defeat(killer: GameModels.SlimeUnit, enemy: GameModels.SlimeU
 					else:
 						joined.emerged = false
 						dungeon.unemerged_queue.append(joined.uid)
+				state.total_recruits += 1
 				_emit("recruit", "仲間加入！%s(Lv%d)が隊列の最後尾に加わった！" % [joined.name, joined.level], {"uid": joined.uid})
 
 func _find_closest_enemy(origin: Vector2i, max_range: int) -> GameModels.SlimeUnit:

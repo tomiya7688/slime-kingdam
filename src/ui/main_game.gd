@@ -27,6 +27,7 @@ var army_panel: ArmyPanel
 var minigame_panel: WorkMinigamePanel
 var dev_tools_panel: DevToolsPanel
 var encyclopedia_panel: EncyclopediaPanel
+var title_overlay: TitleOverlay
 var modal_overlay: PanelContainer
 var modal_vbox: VBoxContainer
 var game_over_dialog: AcceptDialog
@@ -394,8 +395,26 @@ func _build_layout() -> void:
 	)
 	add_child(game_over_dialog)
 
+	title_overlay = TitleOverlay.new(FileAccess.file_exists(state.save_path), sprites)
+	title_overlay.set_anchors_preset(Control.PRESET_CENTER)
+	title_overlay.offset_left = -230
+	title_overlay.offset_top = -160
+	title_overlay.start_continue.connect(func():
+		audio.play_sfx("ui_click")
+		_add_log("冒険を再開しました！")
+	)
+	title_overlay.start_new_game.connect(func():
+		audio.play_sfx("ui_click")
+		state.init_new_game()
+		dungeon.enter_kingdom()
+		engine.sync_rng_from_state()
+		_add_log("新しい王国の物語をはじめました！")
+		_refresh_hud()
+	)
+	add_child(title_overlay)
+
 func _on_map_gui_input(event: InputEvent) -> void:
-	if army_panel.visible or minigame_panel.visible or dev_tools_panel.visible or encyclopedia_panel.visible or modal_overlay.visible:
+	if (title_overlay != null and title_overlay.visible) or army_panel.visible or minigame_panel.visible or dev_tools_panel.visible or encyclopedia_panel.visible or modal_overlay.visible:
 		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		var clicked_tile := renderer.get_tile_at_screen_pos(event.position)
@@ -407,7 +426,7 @@ func _on_map_gui_input(event: InputEvent) -> void:
 		_on_dir_input(dir)
 
 func _unhandled_input(event: InputEvent) -> void:
-	if army_panel.visible or minigame_panel.visible or dev_tools_panel.visible or encyclopedia_panel.visible or modal_overlay.visible:
+	if (title_overlay != null and title_overlay.visible) or army_panel.visible or minigame_panel.visible or dev_tools_panel.visible or encyclopedia_panel.visible or modal_overlay.visible:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:

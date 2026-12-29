@@ -155,6 +155,9 @@ func _build_stats_tab() -> void:
 		["既知アイテム登録数", "%d / %d 種" % [int(stats["known_items"]), int(stats["total_items"])]],
 		["達成クエスト数", "%d 件" % int(stats["completed_quests"])],
 		["固定強敵（FIXED_ONCE）討伐数", "%d 体" % int(stats["defeated_fixed_spawns"])],
+		["累計撃破数", "%d 体" % int(stats["total_kills"])],
+		["累計仲間加入数", "%d 体" % int(stats["total_recruits"])],
+		["ダンジョン出発回数", "%d 回" % int(stats["total_expeditions"])],
 		["固定マップ登録数", "%d マップ" % int(FixedMapRepository.list_maps().size())],
 	]
 	for pair in rows:
@@ -192,4 +195,7 @@ static func collect_stats(st: GameState) -> Dictionary:
 		"total_items": GameCatalog.ITEMS.size(),
 		"completed_quests": st.completed_quests.size(),
 		"defeated_fixed_spawns": st.defeated_fixed_spawns.size(),
+		"total_kills": st.total_kills,
+		"total_recruits": st.total_recruits,
+		"total_expeditions": st.total_expeditions,
 	}

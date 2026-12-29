@@ -11,7 +11,9 @@
     "facility_lumber_yard": "kingdom",
     "story_crown_sanctum": "dungeon_deep",
     "story_abyss_gate": "dungeon_dimentia",
+    "story_royal_archive": "kingdom",
     "ancient_shrine": "dungeon_deep",
+    "watchtower": "dungeon_deep",
     "meadow": "dungeon_meadow",
     "forest": "dungeon_meadow",
     "dimentia": "dungeon_dimentia"

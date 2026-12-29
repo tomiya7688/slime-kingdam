@@ -820,3 +820,16 @@ func _test_encyclopedia_and_audio_volume() -> void:
 	_check(FixedMapRepository.save_floor_to_json(ov_fl, ov_path), "固定マップ上書き: user版保存成功")
 	_check(FixedMapRepository.delete_user_override(ov_id, 1), "固定マップ上書き: user版削除成功")
 	_check(not FileAccess.file_exists(ov_path), "固定マップ上書き: 削除後はファイルが存在しない")
+
+	_check(dm.enter_fixed_map("story_royal_archive", 1) and dm.current_floor.map_category == "story", "固定マップ: 王立書庫・古文書の間 ロード")
+	_check(dm.enter_fixed_map("watchtower", 1) and dm.current_floor.map_category == "fixed_dungeon", "固定マップ: 見張りの塔 1F ロード")
+	st.total_kills = 12
+	st.total_recruits = 5
+	st.total_expeditions = 3
+	var save_d := st.to_save_dict()
+	var st2 := GameState.new()
+	st2.from_save_dict(save_d)
+	_check(st2.total_kills == 12 and st2.total_recruits == 5 and st2.total_expeditions == 3, "統計保存: 撃破/加入/出発回数のセーブ・ロード一致")
+	var to := TitleOverlay.new(true)
+	_check(to.has_save and to.visible, "タイトル画面: セーブ有り状態で生成可能")
+	to.free()
