@@ -125,8 +125,13 @@ func _place_king_and_queue_party(spawn: Vector2i) -> void:
 	rebuild_occ_grid()
 
 func _build_kingdom_floor() -> GameModels.FloorData:
+	var fixed_k := FixedMapRepository.find_map_for("kingdom", 0, state)
+	if fixed_k != null:
+		return fixed_k
 	var f := GameModels.FloorData.new()
 	f.dungeon_id = "kingdom"
+	f.map_name = "スライムの王国"
+	f.map_category = "town"
 	f.floor_num = 0
 	f.width = 20
 	f.height = 16
@@ -149,11 +154,34 @@ func _build_kingdom_floor() -> GameModels.FloorData:
 	f.landmark_tiles[Vector2i(10, 5)] = "plaza"
 	# ダンジョン出発ゲート
 	f.set_tile(Vector2i(10, 1), 4)
+	f.spawn_pos = Vector2i(10, 7)
 	f.up_stairs = Vector2i(10, 7)
 	f.down_stairs = Vector2i(10, 1)
 	return f
 
+func enter_fixed_map(map_id: String, floor_num: int = 1) -> bool:
+	## 街・施設・ストーリー重要地点・固定構造ダンジョンをJSONから直接開く
+	var fl := FixedMapRepository.find_map_for(map_id, floor_num, state)
+	if fl == null:
+		return false
+	visited_floors.clear()
+	current_dungeon_id = fl.dungeon_id
+	current_floor_num = fl.floor_num
+	current_floor = fl
+	var sp: Vector2i = fl.spawn_pos if (fl.spawn_pos.x >= 0 and fl.is_walkable(fl.spawn_pos)) else fl.up_stairs
+	if sp.x < 0 or not fl.is_walkable(sp):
+		sp = _find_first_walkable(fl)
+	entry_pos = sp
+	_place_king_and_queue_party(entry_pos)
+	return true
+
 func _generate_dungeon_floor(d: Dictionary, floor_num: int) -> GameModels.FloorData:
+	var is_fixed: bool = String(d.get("mode", "RANDOM")) == "FIXED"
+	var is_inf: bool = bool(d.get("is_infinite", false))
+	if is_fixed:
+		var from_json := FixedMapRepository.find_map_for(String(d["id"]), floor_num, state)
+		if from_json != null:
+			return from_json
 	var f := GameModels.FloorData.new()
 	f.dungeon_id = String(d["id"])
 	f.floor_num = floor_num
@@ -164,8 +192,6 @@ func _generate_dungeon_floor(d: Dictionary, floor_num: int) -> GameModels.FloorD
 
 	var local_rng := RandomNumberGenerator.new()
 	local_rng.seed = (adventure_seed * 131 + floor_num * 9973 + String(d["id"]).hash()) & 0x7FFFFFFF
-	var is_fixed: bool = String(d.get("mode", "RANDOM")) == "FIXED"
-	var is_inf: bool = bool(d.get("is_infinite", false))
 
 	if is_fixed:
 		# 固定レイアウト（部屋＋幅1マス通路を含む §15, §21, §28）

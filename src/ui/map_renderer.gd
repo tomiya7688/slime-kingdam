@@ -29,6 +29,9 @@ var visual_enemy_alive: Dictionary = {} # enemy_uid -> bool
 var popups: Array = [] # {"pos": Vector2, "text": String, "color": Color, "life": float}
 var skill_effects: Array = [] # {"fx": String, "from": Vector2, "to": Vector2, "radius": float, "life": float, "max_life": float}
 var throw_fx: Dictionary = {} # {"from": Vector2, "to": Vector2, "color": Color, "item_id": String, "life": float}
+var poyo_enabled: bool = true
+var poyo_time: float = 0.0
+var unit_jiggle: Dictionary = {} # uid -> float (残りぷるん振幅タイマー)
 
 func _init(game_state: GameState, dungeon_mgr: DungeonManager, sprite_registry: DotSpriteRegistry = null) -> void:
 	state = game_state
@@ -94,6 +97,16 @@ func skip_pending_events() -> void:
 
 func _process(delta: float) -> void:
 	var dirty: bool = false
+	if poyo_enabled and playback_speed != "SKIP":
+		poyo_time += delta * (1.35 if playback_speed == "FAST" else 1.0)
+		dirty = true
+	for jk in unit_jiggle.keys():
+		var nv: float = float(unit_jiggle[jk]) - delta
+		if nv <= 0.0:
+			unit_jiggle.erase(jk)
+		else:
+			unit_jiggle[jk] = nv
+		dirty = true
 	for k in flash_positions.keys():
 		flash_positions[k] = float(flash_positions[k]) - delta
 		if float(flash_positions[k]) <= 0.0:
@@ -137,6 +150,9 @@ func _process(delta: float) -> void:
 	if dirty:
 		queue_redraw()
 
+func trigger_jiggle(uid: int, duration: float = 0.42) -> void:
+	unit_jiggle[uid] = maxf(float(unit_jiggle.get(uid, 0.0)), duration)
+
 func _apply_visual_event(ev: Dictionary) -> void:
 	var kind: String = String(ev.get("kind", ""))
 	if String(ev.get("msg", "")) != "":
@@ -147,6 +163,7 @@ func _apply_visual_event(ev: Dictionary) -> void:
 			if ev.has("to"):
 				visual_pos[uid] = Vector2(ev["to"])
 				visual_emerged[uid] = true
+				trigger_jiggle(uid, 0.34)
 			if ev.has("facing"):
 				visual_facing[uid] = String(ev["facing"])
 		"swap":
@@ -155,6 +172,8 @@ func _apply_visual_event(ev: Dictionary) -> void:
 			if ev.has("pos_a") and ev.has("pos_b"):
 				visual_pos[ua] = Vector2(ev["pos_b"])
 				visual_pos[ub] = Vector2(ev["pos_a"])
+				trigger_jiggle(ua, 0.36)
+				trigger_jiggle(ub, 0.36)
 			if ev.has("facing_a"):
 				visual_facing[ua] = String(ev["facing_a"])
 			if ev.has("facing_b"):
@@ -165,12 +184,14 @@ func _apply_visual_event(ev: Dictionary) -> void:
 				visual_pos[eu] = Vector2(ev["pos"])
 				visual_emerged[eu] = true
 				visual_alive[eu] = true
+				trigger_jiggle(eu, 0.45)
 			if ev.has("facing"):
 				visual_facing[eu] = String(ev["facing"])
 		"enemy_move":
 			var euid: int = int(ev.get("uid", 0))
 			if ev.has("to"):
 				visual_enemy_pos[euid] = Vector2(ev["to"])
+				trigger_jiggle(euid, 0.30)
 			if ev.has("facing"):
 				visual_enemy_facing[euid] = String(ev["facing"])
 		"skill_fx":
@@ -179,7 +200,12 @@ func _apply_visual_event(ev: Dictionary) -> void:
 			var t_pos: Vector2 = Vector2(ev.get("to", f_pos))
 			var rad: float = float(ev.get("radius", 2.0))
 			skill_effects.append({"fx": fx_t, "from": f_pos, "to": t_pos, "radius": rad, "life": 0.48, "max_life": 0.48})
+			trigger_jiggle(state.king.uid, 0.48)
 		"attack":
+			if ev.has("attacker_uid"):
+				trigger_jiggle(int(ev["attacker_uid"]), 0.44)
+			if ev.has("defender_uid"):
+				trigger_jiggle(int(ev["defender_uid"]), 0.48)
 			if ev.has("attacker_uid") and ev.has("facing"):
 				var auid: int = int(ev["attacker_uid"])
 				if visual_facing.has(auid):
@@ -365,7 +391,7 @@ func _draw() -> void:
 		if cnt > 1:
 			draw_string(font, rect_i.position + Vector2(ts * 0.36, ts * 0.66), str(cnt), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color.WHITE)
 
-	# 敵描画（6方向ドット絵）
+	# 敵描画（6方向ドット絵＋スライムはぽよぽよ伸縮アニメーション）
 	for e in f.enemies:
 		var e_alive: bool = bool(visual_enemy_alive.get(e.uid, e.alive)) if has_visual_snapshot else e.alive
 		if not e_alive:
@@ -376,12 +402,12 @@ func _draw() -> void:
 		var er := Rect2(origin + ep * ts, Vector2(ts, ts))
 		var etex := sprites.get_unit_texture(e.archetype_id, _enemy_draw_view(e))
 		if etex != null:
-			draw_texture_rect(etex, er, false)
+			_draw_unit_poyo(etex, er, e.uid, e.is_slime, false)
 		draw_string(font, er.position + Vector2(2, 9), "L%d" % e.level, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(1.0, 0.85, 0.85))
 		if e.respawn_mode == "FIXED_ONCE":
 			draw_string(font, er.position + Vector2(ts - 11, 10), "★", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color.YELLOW)
 
-	# 同行スライム描画（6方向ドット絵・過密時は代表＋人数バッジ）
+	# 同行スライム描画（6方向ドット絵・ぽよぽよ伸縮・過密時は代表＋人数バッジ）
 	var tile_counts: Dictionary = {}
 	for u in state.slimes:
 		var u_alive: bool = bool(visual_alive.get(u.uid, u.alive)) if has_visual_snapshot else u.alive
@@ -399,9 +425,10 @@ func _draw() -> void:
 		var ur := Rect2(origin + up * ts, Vector2(ts, ts))
 		var uview := _unit_draw_view(u)
 		var utex := sprites.get_unit_texture(u.archetype_id, uview)
+		var drawn_r: Rect2 = ur
 		if utex != null:
-			draw_texture_rect(utex, ur, false)
-		_draw_overhead_items(u, ur.position + Vector2(ts * 0.5, ts * 0.08), font, uview)
+			drawn_r = _draw_unit_poyo(utex, ur, u.uid, u.is_slime, false)
+		_draw_overhead_items(u, Vector2(ur.position.x + ts * 0.5, drawn_r.position.y + ts * 0.08), font, uview)
 
 	for pos_k in tile_counts.keys():
 		var num: int = int(tile_counts[pos_k])
@@ -409,14 +436,15 @@ func _draw() -> void:
 			var c_pos := origin + (Vector2(pos_k) + Vector2(0.5, 0.5)) * ts
 			draw_string(font, c_pos + Vector2(-8, 12), "x%d" % num, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.YELLOW)
 
-	# 王様（王冠を被ったスライム 6方向ドット絵 §1）
+	# 王様（王冠を被ったスライム 6方向ドット絵・威厳あるぽよぽよ伸縮 §1）
 	if state.king.alive or (has_visual_snapshot and bool(visual_alive.get(state.king.uid, false))):
 		var kr := Rect2(origin + king_dpos * ts, Vector2(ts, ts))
 		var kview := _unit_draw_view(state.king)
 		var ktex := sprites.get_unit_texture("king_slime", kview)
+		var drawn_kr: Rect2 = kr
 		if ktex != null:
-			draw_texture_rect(ktex, kr, false)
-		_draw_overhead_items(state.king, kr.position + Vector2(ts * 0.5, -2.0), font, kview)
+			drawn_kr = _draw_unit_poyo(ktex, kr, state.king.uid, true, true)
+		_draw_overhead_items(state.king, Vector2(kr.position.x + ts * 0.5, drawn_kr.position.y - 2.0), font, kview)
 
 	# 投擲飛行軌跡＋アイテムドット
 	if not throw_fx.is_empty():
@@ -491,3 +519,52 @@ func _draw_overhead_items(u: GameModels.SlimeUnit, top_center: Vector2, font: Fo
 			draw_circle(pos + Vector2(sz * 0.5, sz * 0.5), 6.0, Color.html(String(meta.get("color", "#dddddd"))))
 		if cnt > 1:
 			draw_string(font, pos + Vector2(sz - 2, sz), "x%d" % cnt, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color.WHITE)
+
+func compute_poyo_rect(base_rect: Rect2, uid: int, is_slime: bool, is_king: bool) -> Rect2:
+	## スライムのぽよぽよ伸縮（Squash & Stretch + 微小バウンス + 行動後ぷるん減衰振動）を計算
+	if not poyo_enabled or playback_speed == "SKIP":
+		return base_rect
+	var phase: float = float(uid) * 1.37
+	var t: float = poyo_time
+	var sx: float = 1.0
+	var sy: float = 1.0
+	var lift: float = 0.0
+	if is_slime:
+		var speed: float = 4.0 if is_king else 4.9
+		var amp: float = 0.065 if is_king else 0.095
+		var w: float = sin(t * speed + phase)
+		# 体積保存に近い縦横逆位相の伸縮
+		sy = 1.0 + w * amp
+		sx = 1.0 - w * amp * 0.78
+		# 上に伸びる瞬間にわずかに浮くホップ感
+		lift = maxf(0.0, w) * (base_rect.size.y * (0.045 if is_king else 0.075))
+	else:
+		# 非スライムは控えめな呼吸のみ
+		var b: float = sin(t * 2.8 + phase)
+		sy = 1.0 + b * 0.025
+		sx = 1.0 - b * 0.015
+	# 移動・攻撃・被弾・出現直後の減衰ぷるん振動
+	var jig: float = float(unit_jiggle.get(uid, 0.0))
+	if jig > 0.0:
+		var j_amp: float = clampf(jig / 0.45, 0.0, 1.0) * (0.20 if is_slime else 0.07)
+		var jw: float = sin(jig * 28.0) * j_amp
+		sy += jw
+		sx -= jw * 0.85
+		lift += absf(jw) * base_rect.size.y * 0.22
+	var new_w: float = base_rect.size.x * sx
+	var new_h: float = base_rect.size.y * sy
+	var foot_x: float = base_rect.position.x + base_rect.size.x * 0.5
+	var foot_y: float = base_rect.position.y + base_rect.size.y
+	return Rect2(Vector2(foot_x - new_w * 0.5, foot_y - new_h - lift), Vector2(new_w, new_h))
+
+func _draw_unit_poyo(tex: Texture2D, base_rect: Rect2, uid: int, is_slime: bool, is_king: bool) -> Rect2:
+	var drawn_r: Rect2 = compute_poyo_rect(base_rect, uid, is_slime, is_king)
+	# 足元に薄い接地影を描画して跳ね感を強調
+	if is_slime:
+		var sh_cx: float = base_rect.position.x + base_rect.size.x * 0.5
+		var sh_cy: float = base_rect.position.y + base_rect.size.y - 3.0
+		var sh_scale: float = clampf(drawn_r.size.x / maxf(1.0, base_rect.size.x), 0.78, 1.18)
+		draw_rect(Rect2(Vector2(sh_cx - base_rect.size.x * 0.28 * sh_scale, sh_cy), Vector2(base_rect.size.x * 0.56 * sh_scale, 4.0)), Color(0.0, 0.0, 0.0, 0.28))
+	draw_texture_rect(tex, drawn_r, false)
+	return drawn_r
+

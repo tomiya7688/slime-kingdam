@@ -2,6 +2,9 @@
   "version": 1,
   "overrides": {
     "kingdom": "kingdom",
+    "facility_barrack_hall": "kingdom",
+    "story_crown_sanctum": "dungeon_deep",
+    "ancient_shrine": "dungeon_deep",
     "meadow": "dungeon_meadow",
     "forest": "dungeon_meadow",
     "dimentia": "dungeon_dimentia"

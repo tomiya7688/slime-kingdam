@@ -24,6 +24,7 @@ func _init() -> void:
 	_test_king_unique_skills_fx_and_balance()
 	_test_audio_assets_and_mapping()
 	_test_dev_tools_and_dungeon_variety()
+	_test_fixed_maps_and_poyo_animation()
 	print("=== 結果: PASS=%d / FAIL=%d ===" % [passed, failed])
 	quit(0 if failed == 0 else 1)
 
@@ -713,3 +714,63 @@ func _test_dev_tools_and_dungeon_variety() -> void:
 	_check(DevToolsPanel.save_floor_to_json(custom_fl, map_path), "開発者ツール: カスタムマップJSON保存")
 	var loaded_fl := DevToolsPanel.load_floor_from_json(map_path)
 	_check(loaded_fl != null and loaded_fl.width == 16 and loaded_fl.height == 12 and loaded_fl.get_tile(Vector2i(2, 2)) == 4, "開発者ツール: カスタムマップJSON読込一致")
+
+func _test_fixed_maps_and_poyo_animation() -> void:
+	# 1. 4カテゴリ（town / facility / story / fixed_dungeon）の固定マップJSONがすべて読込可能
+	var maps: Array = FixedMapRepository.list_maps()
+	var found_cats: Dictionary = {}
+	for m in maps:
+		found_cats[String(m["category"])] = true
+	for cat in FixedMapRepository.CATEGORIES:
+		_check(bool(found_cats.get(cat, false)), "固定マップカテゴリ存在: %s" % cat)
+
+	# 2. v2 JSON ラウンドトリップ（メタデータ・スポーン・ランドマーク・アイテム・固定敵）
+	var st := GameState.new()
+	var dm := DungeonManager.new(st)
+	_check(dm.current_floor.map_category == "town" and dm.current_floor.dungeon_id == "kingdom", "王国は固定マップ town_kingdom.json を優先ロード")
+
+	var shrine_ok := dm.enter_fixed_map("ancient_shrine", 1)
+	_check(shrine_ok and dm.current_floor.map_category == "fixed_dungeon", "固定構造ダンジョン ancient_shrine 1F をJSONロード可能")
+	_check(dm.current_floor.enemies.size() >= 3, "固定マップJSONから固定敵が配置される", "count=%d" % dm.current_floor.enemies.size())
+
+	# FIXED_ONCE 討伐済み除外
+	st.defeated_fixed_spawns["shrine_f1_ancient"] = true
+	dm.enter_fixed_map("ancient_shrine", 1)
+	var has_once := false
+	for e in dm.current_floor.enemies:
+		if e.spawn_uid == "shrine_f1_ancient":
+			has_once = true
+	_check(not has_once, "固定マップJSONでもFIXED_ONCE討伐済み敵は再出現しない")
+
+	var fac_ok := dm.enter_fixed_map("facility_barrack_hall", 1)
+	_check(fac_ok and dm.current_floor.map_category == "facility", "施設固定マップ（訓練所・演習場）へ移動可能")
+	var story_ok := dm.enter_fixed_map("story_crown_sanctum", 1)
+	_check(story_ok and dm.current_floor.map_category == "story", "ストーリー重要地点（王冠の記憶の間）へ移動可能")
+
+	var tmp_path := "user://test_fixed_map_v2.json"
+	dm.current_floor.spawn_pos = Vector2i(5, 5)
+	_check(FixedMapRepository.save_floor_to_json(dm.current_floor, tmp_path), "固定マップv2 JSON保存成功")
+	var reloaded := FixedMapRepository.load_floor_from_json(tmp_path, st)
+	_check(reloaded != null and reloaded.map_category == "story" and reloaded.spawn_pos == Vector2i(5, 5) and reloaded.bgm_override == "dungeon_deep", "固定マップv2 JSON読込ラウンドトリップ一致")
+
+	# 3. スライムぽよぽよ伸縮アニメーション（位相・体積保存傾向・SKIP時停止・ぷるん減衰振動）
+	var mr := MapRenderer.new(st, dm)
+	var base := Rect2(Vector2(100, 100), Vector2(34, 34))
+	mr.poyo_time = 0.0
+	var r0 := mr.compute_poyo_rect(base, 1, true, false)
+	mr.poyo_time = 0.35
+	var r1 := mr.compute_poyo_rect(base, 1, true, false)
+	_check(absf(r1.size.y - r0.size.y) > 0.5 or absf(r1.size.x - r0.size.x) > 0.5, "スライムは時間経過でぽよぽよ伸縮する")
+	_check((r1.size.y - base.size.y) * (r1.size.x - base.size.x) <= 0.01, "ぽよぽよ伸縮は縦横逆位相で体積感を保つ")
+
+	var r_other := mr.compute_poyo_rect(base, 42, true, false)
+	_check(absf(r_other.size.y - r1.size.y) > 0.1 or absf(r_other.position.y - r1.position.y) > 0.1, "個体uidごとにぽよぽよ位相がずれる")
+
+	mr.trigger_jiggle(1, 0.40)
+	var r_jig := mr.compute_poyo_rect(base, 1, true, false)
+	_check(r_jig != r1, "移動/攻撃/被弾のjiggleでぷるん振動が加わる")
+
+	mr.playback_speed = "SKIP"
+	var r_skip := mr.compute_poyo_rect(base, 1, true, false)
+	_check(r_skip == base, "SKIPモード時はぽよぽよ変形せず基準矩形を返す")
+	mr.free()

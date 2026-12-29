@@ -1,6 +1,6 @@
 class_name DevToolsPanel
 extends PanelContainer
-## 開発者ツール：マップ別BGM設定＆試聴／ダンジョン生成スタイル確認＆カスタムマップ設計エディタ
+## 開発者ツール：マップ別BGM設定＆試聴／固定マップ設計エディタ（街・施設・ストーリー・固定構造ダンジョン）＆ランダム生成確認
 
 signal message_logged(msg: String)
 signal custom_map_applied(floor_data: GameModels.FloorData)
@@ -11,9 +11,14 @@ var audio: AudioManager
 var body: VBoxContainer
 var current_tab: String = "bgm"
 var edit_floor: GameModels.FloorData = null
-var edit_brush: int = 0 # 0=床, 1=壁, 2=下り階段, 3=上り階段, 4=門
+# ブラシ: 0=床, 1=壁, 2=下り階段, 3=上り階段, 4=出発門, 10=開始位置S, 11=王座, 12=やくそう, 13=固定敵
+var edit_brush: int = 0
 var edit_seed: int = 2026
 var edit_style: String = "ROOMS"
+var edit_category: String = "fixed_dungeon"
+var edit_map_id: String = "custom_map"
+var edit_map_name: String = "カスタム固定マップ"
+var edit_bgm_id: String = ""
 var map_canvas: Control = null
 
 func _init(game_state: GameState, dungeon_mgr: DungeonManager, audio_mgr: AudioManager) -> void:
@@ -21,7 +26,7 @@ func _init(game_state: GameState, dungeon_mgr: DungeonManager, audio_mgr: AudioM
 	dungeon = dungeon_mgr
 	audio = audio_mgr
 	visible = false
-	custom_minimum_size = Vector2(900, 580)
+	custom_minimum_size = Vector2(920, 620)
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.09, 0.11, 0.17, 0.98)
 	style.border_color = Color(0.95, 0.68, 0.28, 1.0)
@@ -30,15 +35,26 @@ func _init(game_state: GameState, dungeon_mgr: DungeonManager, audio_mgr: AudioM
 	style.set_content_margin_all(12)
 	add_theme_stylebox_override("panel", style)
 	body = VBoxContainer.new()
-	body.add_theme_constant_override("separation", 8)
+	body.add_theme_constant_override("separation", 6)
 	add_child(body)
 
 func open_panel(tab: String = "bgm") -> void:
 	current_tab = tab
 	if edit_floor == null:
 		edit_floor = dungeon.preview_floor_with_style(edit_style, 20, 14, edit_seed)
+		edit_floor.dungeon_id = edit_map_id
+		edit_floor.map_name = edit_map_name
+		edit_floor.map_category = edit_category
 	visible = true
 	_rebuild()
+
+func _sync_edit_meta_to_floor() -> void:
+	if edit_floor == null:
+		return
+	edit_floor.dungeon_id = edit_map_id.strip_edges() if edit_map_id.strip_edges() != "" else "custom_map"
+	edit_floor.map_name = edit_map_name.strip_edges() if edit_map_name.strip_edges() != "" else edit_floor.dungeon_id
+	edit_floor.map_category = edit_category
+	edit_floor.bgm_override = edit_bgm_id
 
 func _rebuild() -> void:
 	for c in body.get_children():
@@ -46,7 +62,7 @@ func _rebuild() -> void:
 
 	var header := HBoxContainer.new()
 	var title := Label.new()
-	title.text = "開発者ツール（マップ別BGM設定 ＆ マップ設計エディタ）"
+	title.text = "開発者ツール（マップ別BGM設定 ＆ 固定マップ設計エディタ）"
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.add_theme_font_size_override("font_size", 17)
 	header.add_child(title)
@@ -59,7 +75,7 @@ func _rebuild() -> void:
 	)
 	header.add_child(tab_bgm)
 	var tab_map := Button.new()
-	tab_map.text = "マップ設計・生成確認"
+	tab_map.text = "固定マップ設計・生成確認"
 	tab_map.disabled = (current_tab == "map")
 	tab_map.pressed.connect(func():
 		current_tab = "map"
@@ -79,7 +95,7 @@ func _rebuild() -> void:
 
 func _build_bgm_tab() -> void:
 	var note := Label.new()
-	note.text = "マップごとにBGMを割り当て・試聴・保存できます（設定は user://map_audio_config.json へ保存）。"
+	note.text = "街・施設・ストーリー重要地点・ダンジョンごとにBGMを割り当て・試聴・保存できます（user://map_audio_config.json）。"
 	body.add_child(note)
 
 	var top_actions := HBoxContainer.new()
@@ -104,8 +120,26 @@ func _build_bgm_tab() -> void:
 	scroll.add_child(list_vbox)
 	body.add_child(scroll)
 
-	var map_entries: Array = [{"id": "kingdom", "name": "スライムの王国", "group": "自国"}]
+	var seen_ids: Dictionary = {}
+	var map_entries: Array = []
+	for fm in FixedMapRepository.list_maps():
+		var fmid: String = String(fm["map_id"])
+		if seen_ids.has(fmid):
+			continue
+		seen_ids[fmid] = true
+		map_entries.append({
+			"id": fmid,
+			"name": String(fm["map_name"]),
+			"group": FixedMapRepository.get_category_label(String(fm["category"])),
+		})
+	if not seen_ids.has("kingdom"):
+		seen_ids["kingdom"] = true
+		map_entries.append({"id": "kingdom", "name": "スライムの王国", "group": "街・拠点"})
 	for d in GameCatalog.get_dungeons():
+		var did: String = String(d["id"])
+		if seen_ids.has(did):
+			continue
+		seen_ids[did] = true
 		map_entries.append(d)
 
 	var bgm_keys: Array = AudioManager.BGM_PATHS.keys()
@@ -117,7 +151,7 @@ func _build_bgm_tab() -> void:
 		row.add_theme_constant_override("separation", 6)
 		var lbl := Label.new()
 		lbl.text = "[%s] %s (%s)" % [mgrp, mname, mid]
-		lbl.custom_minimum_size = Vector2(280, 0)
+		lbl.custom_minimum_size = Vector2(310, 0)
 		row.add_child(lbl)
 
 		var opt := OptionButton.new()
@@ -158,6 +192,88 @@ func _build_bgm_tab() -> void:
 		list_vbox.add_child(row)
 
 func _build_map_tab() -> void:
+	# 1段目: 固定マップ読込・カテゴリ・ID・表示名・BGM
+	var meta_row := HBoxContainer.new()
+	meta_row.add_theme_constant_override("separation", 6)
+
+	var load_opt := OptionButton.new()
+	var fixed_list: Array = FixedMapRepository.list_maps()
+	load_opt.add_item("固定マップを選択して読込...", 0)
+	load_opt.set_item_metadata(0, "")
+	for i in range(fixed_list.size()):
+		var fm: Dictionary = fixed_list[i]
+		var tag := "★" if bool(fm["is_user"]) else ""
+		var label := "%s[%s] %s (%s F%d)" % [tag, FixedMapRepository.get_category_label(String(fm["category"])), String(fm["map_name"]), String(fm["map_id"]), int(fm["floor_num"])]
+		load_opt.add_item(label, i + 1)
+		load_opt.set_item_metadata(i + 1, String(fm["path"]))
+	load_opt.item_selected.connect(func(idx):
+		var path := String(load_opt.get_item_metadata(idx))
+		if path == "":
+			return
+		var loaded := FixedMapRepository.load_floor_from_json(path, state)
+		if loaded != null:
+			edit_floor = loaded
+			edit_map_id = loaded.dungeon_id
+			edit_map_name = loaded.map_name
+			edit_category = loaded.map_category if loaded.map_category != "" else "fixed_dungeon"
+			edit_bgm_id = loaded.bgm_override
+			message_logged.emit("固定マップ読込: %s (%s)" % [edit_map_name, path])
+			_rebuild()
+	)
+	load_opt.custom_minimum_size = Vector2(260, 0)
+	meta_row.add_child(load_opt)
+
+	var cat_opt := OptionButton.new()
+	for i in range(FixedMapRepository.CATEGORIES.size()):
+		var cid: String = String(FixedMapRepository.CATEGORIES[i])
+		cat_opt.add_item(FixedMapRepository.get_category_label(cid), i)
+		cat_opt.set_item_metadata(i, cid)
+		if cid == edit_category:
+			cat_opt.select(i)
+	cat_opt.item_selected.connect(func(idx):
+		edit_category = String(cat_opt.get_item_metadata(idx))
+		_sync_edit_meta_to_floor()
+	)
+	meta_row.add_child(cat_opt)
+
+	var id_edit := LineEdit.new()
+	id_edit.text = edit_map_id
+	id_edit.placeholder_text = "map_id"
+	id_edit.custom_minimum_size = Vector2(140, 0)
+	id_edit.text_changed.connect(func(t):
+		edit_map_id = t
+		_sync_edit_meta_to_floor()
+	)
+	meta_row.add_child(id_edit)
+
+	var name_edit := LineEdit.new()
+	name_edit.text = edit_map_name
+	name_edit.placeholder_text = "マップ表示名"
+	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_edit.text_changed.connect(func(t):
+		edit_map_name = t
+		_sync_edit_meta_to_floor()
+	)
+	meta_row.add_child(name_edit)
+
+	var bgm_opt := OptionButton.new()
+	bgm_opt.add_item("BGM:既定", 0)
+	bgm_opt.set_item_metadata(0, "")
+	var bgm_keys: Array = AudioManager.BGM_PATHS.keys()
+	for i in range(bgm_keys.size()):
+		var bk: String = String(bgm_keys[i])
+		bgm_opt.add_item(String(AudioManager.BGM_LABELS.get(bk, bk)), i + 1)
+		bgm_opt.set_item_metadata(i + 1, bk)
+		if bk == edit_bgm_id:
+			bgm_opt.select(i + 1)
+	bgm_opt.item_selected.connect(func(idx):
+		edit_bgm_id = String(bgm_opt.get_item_metadata(idx))
+		_sync_edit_meta_to_floor()
+	)
+	meta_row.add_child(bgm_opt)
+	body.add_child(meta_row)
+
+	# 2段目: 自動生成プレビュー・保存・試遊
 	var ctrl_row := HBoxContainer.new()
 	ctrl_row.add_theme_constant_override("separation", 6)
 
@@ -171,6 +287,7 @@ func _build_map_tab() -> void:
 	style_opt.item_selected.connect(func(idx):
 		edit_style = String(style_opt.get_item_metadata(idx))
 		edit_floor = dungeon.preview_floor_with_style(edit_style, 20, 14, edit_seed)
+		_sync_edit_meta_to_floor()
 		if map_canvas != null:
 			map_canvas.queue_redraw()
 	)
@@ -181,33 +298,41 @@ func _build_map_tab() -> void:
 	gen_btn.pressed.connect(func():
 		edit_seed += 137
 		edit_floor = dungeon.preview_floor_with_style(edit_style, 20, 14, edit_seed)
+		_sync_edit_meta_to_floor()
 		if map_canvas != null:
 			map_canvas.queue_redraw()
 	)
 	ctrl_row.add_child(gen_btn)
 
 	var exp_btn := Button.new()
-	exp_btn.text = "JSON保存"
+	exp_btn.text = "固定マップ保存(JSON)"
 	exp_btn.pressed.connect(func():
-		var path := "user://custom_map_%s.json" % edit_style.to_lower()
+		_sync_edit_meta_to_floor()
+		var path := FixedMapRepository.build_user_save_path(edit_floor.dungeon_id, edit_floor.floor_num)
 		var ok := save_floor_to_json(edit_floor, path)
-		message_logged.emit("カスタムマップを保存: %s" % path if ok else "マップ保存に失敗しました")
+		if ok and edit_bgm_id != "":
+			AudioManager.set_map_bgm_override(edit_floor.dungeon_id, edit_bgm_id)
+		message_logged.emit("固定マップを保存: %s" % path if ok else "固定マップ保存に失敗しました")
 	)
 	ctrl_row.add_child(exp_btn)
 
 	var apply_btn := Button.new()
 	apply_btn.text = "このマップで試遊"
 	apply_btn.pressed.connect(func():
+		_sync_edit_meta_to_floor()
 		custom_map_applied.emit(edit_floor)
 		visible = false
 	)
 	ctrl_row.add_child(apply_btn)
 	body.add_child(ctrl_row)
 
-	# タイルブラシ
+	# 3段目: タイル＆配置ブラシ
 	var brush_row := HBoxContainer.new()
 	brush_row.add_theme_constant_override("separation", 4)
-	for entry in [[0, "床"], [1, "壁"], [2, "下り階段"], [3, "上り階段"], [4, "出発門"]]:
+	for entry in [
+		[0, "床"], [1, "壁"], [2, "下り階段"], [3, "上り階段"], [4, "出発門"],
+		[10, "開始S"], [11, "王座"], [12, "やくそう"], [13, "固定敵"]
+	]:
 		var bt := int(entry[0])
 		var bb := Button.new()
 		bb.text = ("▶ " if bt == edit_brush else "") + String(entry[1])
@@ -219,10 +344,10 @@ func _build_map_tab() -> void:
 	body.add_child(brush_row)
 
 	var grid_holder := Control.new()
-	grid_holder.custom_minimum_size = Vector2(640, 420)
+	grid_holder.custom_minimum_size = Vector2(640, 410)
 	grid_holder.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	map_canvas = grid_holder
-	var cell_sz: float = 28.0
+	var cell_sz: float = 26.0
 	grid_holder.draw.connect(func():
 		if edit_floor == null:
 			return
@@ -240,72 +365,66 @@ func _build_map_tab() -> void:
 					4: col = Color(0.68, 0.36, 0.22)
 				grid_holder.draw_rect(r, col)
 				if t == 2:
-					grid_holder.draw_string(font, r.position + Vector2(6, 20), "▼", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color.WHITE)
+					grid_holder.draw_string(font, r.position + Vector2(5, 19), "▼", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.WHITE)
 				elif t == 3:
-					grid_holder.draw_string(font, r.position + Vector2(6, 20), "▲", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color.WHITE)
+					grid_holder.draw_string(font, r.position + Vector2(5, 19), "▲", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.WHITE)
 				elif t == 4:
-					grid_holder.draw_string(font, r.position + Vector2(5, 20), "門", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.WHITE)
+					grid_holder.draw_string(font, r.position + Vector2(4, 18), "門", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color.WHITE)
+				if edit_floor.landmark_tiles.has(p):
+					grid_holder.draw_string(font, r.position + Vector2(4, 18), "王", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.9, 0.3))
+				elif edit_floor.facility_tiles.has(p):
+					grid_holder.draw_string(font, r.position + Vector2(4, 18), "施", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.65, 0.92, 1.0))
+				if edit_floor.spawn_pos == p:
+					grid_holder.draw_rect(r, Color(0.35, 1.0, 0.55, 0.35))
+					grid_holder.draw_string(font, r.position + Vector2(7, 19), "S", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.55, 1.0, 0.7))
+		for gi in edit_floor.ground_items:
+			var gp: Vector2i = gi["pos"]
+			var gr := Rect2(Vector2(gp.x, gp.y) * cell_sz, Vector2(cell_sz - 1, cell_sz - 1))
+			grid_holder.draw_string(font, gr.position + Vector2(4, 18), "草", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.45, 1.0, 0.55))
+		for en in edit_floor.enemies:
+			var er := Rect2(Vector2(en.pos.x, en.pos.y) * cell_sz, Vector2(cell_sz - 1, cell_sz - 1))
+			grid_holder.draw_string(font, er.position + Vector2(4, 18), "敵", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.45, 0.45))
 	)
 	grid_holder.gui_input.connect(func(ev: InputEvent):
 		if edit_floor == null:
 			return
-		if (ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT) or (ev is InputEventMouseMotion and (ev.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0):
-			var gx: int = int(floor(ev.position.x / cell_sz))
-			var gy: int = int(floor(ev.position.y / cell_sz))
-			var p := Vector2i(gx, gy)
-			if edit_floor.in_bounds(p):
-				edit_floor.set_tile(p, edit_brush)
-				if edit_brush == 2:
-					edit_floor.down_stairs = p
-				elif edit_brush == 3:
-					edit_floor.up_stairs = p
-				grid_holder.queue_redraw()
+		var is_click: bool = (ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT)
+		var is_drag: bool = (ev is InputEventMouseMotion and (ev.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0)
+		if not (is_click or is_drag):
+			return
+		var gx: int = int(floor(ev.position.x / cell_sz))
+		var gy: int = int(floor(ev.position.y / cell_sz))
+		var p := Vector2i(gx, gy)
+		if not edit_floor.in_bounds(p):
+			return
+		if edit_brush <= 4:
+			edit_floor.set_tile(p, edit_brush)
+			if edit_brush == 2:
+				edit_floor.down_stairs = p
+			elif edit_brush == 3:
+				edit_floor.up_stairs = p
+		elif is_click and edit_brush == 10:
+			edit_floor.set_tile(p, 0)
+			edit_floor.spawn_pos = p
+		elif is_click and edit_brush == 11:
+			edit_floor.set_tile(p, 0)
+			edit_floor.landmark_tiles[p] = "throne"
+		elif is_click and edit_brush == 12:
+			edit_floor.set_tile(p, 0)
+			edit_floor.add_ground_item(p, "herb", 1, "GROUND")
+		elif is_click and edit_brush == 13:
+			edit_floor.set_tile(p, 0)
+			var en := GameModels.create_from_archetype(state.alloc_uid(), "green_slime", 3, "", true)
+			en.spawn_uid = "%s_f%d_%d_%d" % [edit_floor.dungeon_id, edit_floor.floor_num, p.x, p.y]
+			en.respawn_mode = "RESPAWN_ON_REENTRY"
+			en.pos = p
+			edit_floor.enemies.append(en)
+		grid_holder.queue_redraw()
 	)
 	body.add_child(grid_holder)
 
 static func save_floor_to_json(f: GameModels.FloorData, path: String) -> bool:
-	if f == null:
-		return false
-	var tiles_arr: Array = []
-	for i in range(f.tiles.size()):
-		tiles_arr.append(int(f.tiles[i]))
-	var payload := {
-		"version": 1,
-		"dungeon_id": f.dungeon_id,
-		"floor_num": f.floor_num,
-		"width": f.width,
-		"height": f.height,
-		"tiles": tiles_arr,
-		"up_stairs": [f.up_stairs.x, f.up_stairs.y],
-		"down_stairs": [f.down_stairs.x, f.down_stairs.y],
-	}
-	var file := FileAccess.open(path, FileAccess.WRITE)
-	if file == null:
-		return false
-	file.store_string(JSON.stringify(payload, "  ") + "\n")
-	file.close()
-	return true
+	return FixedMapRepository.save_floor_to_json(f, path)
 
 static func load_floor_from_json(path: String) -> GameModels.FloorData:
-	if not FileAccess.file_exists(path):
-		return null
-	var txt := FileAccess.get_file_as_string(path)
-	var parsed = JSON.parse_string(txt)
-	if typeof(parsed) != TYPE_DICTIONARY or int(parsed.get("version", 0)) != 1:
-		return null
-	var f := GameModels.FloorData.new()
-	f.dungeon_id = String(parsed.get("dungeon_id", "custom"))
-	f.floor_num = int(parsed.get("floor_num", 1))
-	f.width = int(parsed.get("width", 20))
-	f.height = int(parsed.get("height", 14))
-	var ta: Array = parsed.get("tiles", [])
-	if ta.size() != f.width * f.height:
-		return null
-	f.tiles.resize(ta.size())
-	for i in range(ta.size()):
-		f.tiles[i] = int(ta[i])
-	var up: Array = parsed.get("up_stairs", [1, 1])
-	var dn: Array = parsed.get("down_stairs", [2, 2])
-	f.up_stairs = Vector2i(int(up[0]), int(up[1]))
-	f.down_stairs = Vector2i(int(dn[0]), int(dn[1]))
-	return f
+	return FixedMapRepository.load_floor_from_json(path)

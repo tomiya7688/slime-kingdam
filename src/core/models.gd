@@ -288,6 +288,10 @@ class FloorData:
 	var floor_num: int = 0
 	var width: int = 20
 	var height: int = 16
+	var map_category: String = "" # "" | "town" | "facility" | "story" | "fixed_dungeon"
+	var map_name: String = ""
+	var bgm_override: String = ""
+	var spawn_pos: Vector2i = Vector2i(-1, -1)
 	## tiles: 0=床, 1=壁, 2=下り階段, 3=上り階段/帰還, 4=ダンジョン入口(王国)
 	var tiles: PackedByteArray = PackedByteArray()
 	var up_stairs: Vector2i = Vector2i(-1, -1)
