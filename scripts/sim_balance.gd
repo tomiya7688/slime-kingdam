@@ -1,6 +1,6 @@
 extends SceneTree
 ## バランス自動検証スクリプト（headless実行: godot --headless -s res://scripts/sim_balance.gd）
-## 序盤〜dimentia 100F/500Fの敵ステータスと、単体/軍団戦闘の目安を確認する。
+## 序盤〜dimentia 100F/500Fの敵ステータスと、単体/軍団/王者の号令バフ時の戦闘目安を確認する。
 
 func _init() -> void:
 	print("=== スライムの王国 バランスシミュレーション ===")
@@ -19,13 +19,16 @@ func _init() -> void:
 		var enemy := GameModels.create_from_archetype(9000, String(sc["enemy_arch"]), elv, "", true)
 		var ally := GameModels.create_from_archetype(100, "fire_knight", int(sc["ally_lv"]), "", false)
 		var n: int = int(sc["ally_count"])
-		var ally_dmg: int = maxi(1, ally.get_effective_atk() - int(enemy.def / 2))
-		var enemy_dmg: int = maxi(1, enemy.get_effective_atk() - int(ally.def / 2))
-		var turns_to_kill: int = int(ceil(float(enemy.max_hp) / float(maxi(1, ally_dmg * mini(n, 4)))))
+		var atk_f: float = float(ally.get_effective_atk())
+		var ally_dmg: int = maxi(1, int(round(maxf(atk_f * 0.12, atk_f - float(enemy.def) * 0.5))))
+		var buff_atk: float = atk_f * 1.30
+		var buff_dmg: int = maxi(1, int(round(maxf(buff_atk * 0.12, buff_atk - float(enemy.def) * 0.5))))
+		var enemy_dmg: int = maxi(1, int(round(maxf(float(enemy.get_effective_atk()) * 0.12, float(enemy.get_effective_atk()) - float(ally.def) * 0.5))))
+		var ttk: int = int(ceil(float(enemy.max_hp) / float(maxi(1, ally_dmg * mini(n, 4)))))
+		var ttk_buff: int = int(ceil(float(enemy.max_hp) / float(maxi(1, buff_dmg * mini(n, 4)))))
 		var hits_to_die: int = int(ceil(float(ally.max_hp) / float(maxi(1, enemy_dmg))))
-		print("  %-18s | 敵Lv%3d HP:%4d ATK:%3d DEF:%3d | 味方Lv%2d x%3d (HP:%3d ATK:%3d) | 撃破目安:%2dT (前衛耐久:%2d発)" % [
-			String(sc["label"]), elv, enemy.max_hp, enemy.atk, enemy.def,
-			ally.level, n, ally.max_hp, ally.atk, turns_to_kill, hits_to_die
+		print("  %-18s | 敵Lv%3d HP:%4d DEF:%3d | 撃破:%2dT (号令:%2dT) | 前衛耐久:%2d発" % [
+			String(sc["label"]), elv, enemy.max_hp, enemy.def, ttk, ttk_buff, hits_to_die
 		])
 	print("=== シミュレーション完了 ===")
 	quit(0)

@@ -847,3 +847,11 @@ func _test_encyclopedia_and_audio_volume() -> void:
 	var st3 := GameState.new()
 	st3.from_save_dict(ev_save)
 	_check(bool(st3.triggered_events.get("sanctum_chest_01", false)), "イベント: triggered_eventsがセーブ/ロードで永続化")
+
+	# エクスポート設定 & 深層バランス健全性
+	var preset_txt := FileAccess.get_file_as_string("res://export_presets.cfg")
+	_check(preset_txt.contains("*.png") and preset_txt.contains("*.json") and preset_txt.contains("*.wav"), "エクスポート設定: PNG/JSON/WAVがinclude_filterに含まれる")
+	var deep_boss := GameModels.create_from_archetype(9999, "abyss_lord", 250, "", true)
+	var max_ally := GameModels.create_from_archetype(100, "fire_knight", 99, "", false)
+	var dmg_deep: float = maxf(float(max_ally.atk) * 0.12, float(max_ally.atk) - float(deep_boss.def) * 0.5)
+	_check(dmg_deep >= 20.0, "バランス: dimentia 500F(敵Lv250)でもLv99味方が有効ダメージを出せる", "dmg=%.1f" % dmg_deep)

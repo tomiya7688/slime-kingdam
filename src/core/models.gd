@@ -269,7 +269,7 @@ static func create_from_archetype(uid: int, archetype_id: String, level: int, cu
 	if for_enemy:
 		u.max_hp = int(round((int(info["base_hp"]) + (lv - 1) * 9) * 1.35))
 		u.atk = int(round((int(info["base_atk"]) + (lv - 1) * 3) * 1.25))
-		u.def = int(round((int(info["base_def"]) + (lv - 1) * 2) * 1.15))
+		u.def = int(round((int(info["base_def"]) + (lv - 1) * 1.1) * 1.15))
 	else:
 		u.max_hp = int(info["base_hp"]) + (lv - 1) * 5
 		u.atk = int(info["base_atk"]) + (lv - 1) * 2

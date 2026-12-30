@@ -571,7 +571,8 @@ func _run_enemy_turns() -> void:
 
 func _perform_attack(attacker: GameModels.SlimeUnit, defender: GameModels.SlimeUnit, power: float, skill_name: String, fx_kind: String = "slash") -> void:
 	attacker.facing = GameModels.SlimeUnit.dir_to_facing(defender.pos - attacker.pos, attacker.facing)
-	var raw: float = (float(attacker.get_effective_atk()) * power) - float(defender.get_effective_def()) * 0.5
+	var scaled_atk: float = float(attacker.get_effective_atk()) * power
+	var raw: float = maxf(scaled_atk * 0.12, scaled_atk - float(defender.get_effective_def()) * 0.5)
 	var variance: int = rng.randi_range(-1, 2)
 	var dmg: int = maxi(1, int(round(raw)) + variance)
 	defender.hp -= dmg
