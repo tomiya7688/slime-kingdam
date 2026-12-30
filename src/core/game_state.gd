@@ -13,6 +13,7 @@ var known_items: Dictionary = {} # item_id -> true（帰還時に登録 §18）
 var lifetime_acquired: Dictionary = {} # archetype_id -> 累計加入数（死亡しても減らない §5, §6）
 var defeated_fixed_spawns: Dictionary = {} # spawn_uid -> true（固定出現の討伐記録 §21）
 var triggered_events: Dictionary = {} # event_id -> true（固定マップの初回会話・宝箱）
+var unlocked_achievements: Dictionary = {} # achievement_id -> true
 var completed_quests: Dictionary = {} # quest_id -> true
 var deepest_dimentia_floor: int = 0
 var turn_count: int = 0
@@ -39,6 +40,7 @@ func init_new_game() -> void:
 	lifetime_acquired.clear()
 	defeated_fixed_spawns.clear()
 	triggered_events.clear()
+	unlocked_achievements.clear()
 	completed_quests.clear()
 	deepest_dimentia_floor = 0
 	turn_count = 0
@@ -553,6 +555,7 @@ func to_save_dict() -> Dictionary:
 		"lifetime_acquired": lifetime_acquired.duplicate(),
 		"defeated_fixed_spawns": defeated_fixed_spawns.duplicate(),
 		"triggered_events": triggered_events.duplicate(),
+		"unlocked_achievements": unlocked_achievements.duplicate(),
 		"completed_quests": completed_quests.duplicate(),
 		"deepest_dimentia_floor": deepest_dimentia_floor,
 		"turn_count": turn_count,
@@ -583,6 +586,7 @@ func from_save_dict(d: Dictionary) -> void:
 	lifetime_acquired = d.get("lifetime_acquired", {}).duplicate()
 	defeated_fixed_spawns = d.get("defeated_fixed_spawns", {}).duplicate()
 	triggered_events = d.get("triggered_events", {}).duplicate()
+	unlocked_achievements = d.get("unlocked_achievements", {}).duplicate()
 	completed_quests = d.get("completed_quests", {}).duplicate()
 	deepest_dimentia_floor = int(d.get("deepest_dimentia_floor", 0))
 	turn_count = int(d.get("turn_count", 0))
@@ -593,6 +597,29 @@ func from_save_dict(d: Dictionary) -> void:
 	group_tactic = String(d.get("group_tactic", "BALANCE"))
 	party_presets = d.get("party_presets", {}).duplicate(true)
 	rng_state = int(d.get("rng_state", 123456789))
+
+func _get_achievement_metric_value(metric: String) -> int:
+	match metric:
+		"total_kills": return total_kills
+		"total_recruits": return total_recruits
+		"total_expeditions": return total_expeditions
+		"deepest_dimentia": return deepest_dimentia_floor
+		"defeated_fixed_spawns": return defeated_fixed_spawns.size()
+		"triggered_events": return triggered_events.size()
+		"completed_quests": return completed_quests.size()
+	return 0
+
+func check_and_unlock_achievements() -> Array:
+	var newly_unlocked: Array = []
+	for ach in GameCatalog.ACHIEVEMENTS:
+		var aid: String = String(ach["id"])
+		if bool(unlocked_achievements.get(aid, false)):
+			continue
+		var val: int = _get_achievement_metric_value(String(ach["metric"]))
+		if val >= int(ach["target"]):
+			unlocked_achievements[aid] = true
+			newly_unlocked.append(ach)
+	return newly_unlocked
 
 func trigger_map_event(ev: Dictionary) -> Dictionary:
 	var eid: String = String(ev.get("event_id", ""))

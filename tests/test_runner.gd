@@ -855,3 +855,15 @@ func _test_encyclopedia_and_audio_volume() -> void:
 	var max_ally := GameModels.create_from_archetype(100, "fire_knight", 99, "", false)
 	var dmg_deep: float = maxf(float(max_ally.atk) * 0.12, float(max_ally.atk) - float(deep_boss.def) * 0.5)
 	_check(dmg_deep >= 20.0, "バランス: dimentia 500F(敵Lv250)でもLv99味方が有効ダメージを出せる", "dmg=%.1f" % dmg_deep)
+
+	# 見張りの塔 2F & 実績システム
+	_check(dm.enter_fixed_map("watchtower", 2) and dm.current_floor.events.size() >= 2, "固定マップ: 見張りの塔 2F(イベント2件以上) ロード")
+	st.total_kills = 10
+	st.total_recruits = 1
+	var unlocked := st.check_and_unlock_achievements()
+	_check(unlocked.size() >= 3 and bool(st.unlocked_achievements.get("first_kill", false)) and bool(st.unlocked_achievements.get("slayer_10", false)), "実績: 条件達成で複数実績が自動解除される", "count=%d" % unlocked.size())
+	_check(st.check_and_unlock_achievements().is_empty(), "実績: 解除済み実績は重複発火しない")
+	var ach_save := st.to_save_dict()
+	var st4 := GameState.new()
+	st4.from_save_dict(ach_save)
+	_check(bool(st4.unlocked_achievements.get("slayer_10", false)), "実績: unlocked_achievementsがセーブ/ロードで永続化")

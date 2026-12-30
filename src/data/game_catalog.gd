@@ -513,3 +513,16 @@ static func calc_enemy_level(dungeon: Dictionary, floor_num: int) -> int:
 	if bool(dungeon.get("is_infinite", false)):
 		return maxi(1, int(floor_num / 2))
 	return maxi(1, int(dungeon["base_level"]) + (floor_num - 1) * int(dungeon["level_step"]))
+
+const ACHIEVEMENTS: Array = [
+	{"id": "first_kill", "title": "初陣の王", "desc": "敵を1体撃破する", "metric": "total_kills", "target": 1},
+	{"id": "slayer_10", "title": "討伐隊の指揮官", "desc": "累計10体撃破する", "metric": "total_kills", "target": 10},
+	{"id": "slayer_100", "title": "百戦錬磨のスライム王", "desc": "累計100体撃破する", "metric": "total_kills", "target": 100},
+	{"id": "first_recruit", "title": "最初の仲間", "desc": "スライムを1体仲間にする", "metric": "total_recruits", "target": 1},
+	{"id": "army_10", "title": "スライム小隊", "desc": "累計10体仲間にする", "metric": "total_recruits", "target": 10},
+	{"id": "army_50", "title": "スライム大軍団", "desc": "累計50体仲間にする", "metric": "total_recruits", "target": 50},
+	{"id": "dimentia_10", "title": "無限迷宮の探求者", "desc": "dimentia 10Fに到達する", "metric": "deepest_dimentia", "target": 10},
+	{"id": "dimentia_50", "title": "深層の覇者", "desc": "dimentia 50Fに到達する", "metric": "deepest_dimentia", "target": 50},
+	{"id": "boss_hunter", "title": "古の守護者討伐", "desc": "固定強敵(FIXED_ONCE)を1体討伐する", "metric": "defeated_fixed_spawns", "target": 1},
+	{"id": "chest_finder", "title": "王国のトレジャーハンター", "desc": "初回イベント/宝箱を1件発見する", "metric": "triggered_events", "target": 1},
+]

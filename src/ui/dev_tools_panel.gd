@@ -20,6 +20,9 @@ var edit_map_id: String = "custom_map"
 var edit_map_name: String = "カスタム固定マップ"
 var edit_bgm_id: String = ""
 var edit_enemy_arch: String = "green_slime"
+var edit_ev_title: String = "碑文"
+var edit_ev_text: String = "ここに刻まれた文字を読んだ。"
+var edit_ev_gold: int = 50
 var map_canvas: Control = null
 
 func _init(game_state: GameState, dungeon_mgr: DungeonManager, audio_mgr: AudioManager) -> void:
@@ -373,6 +376,33 @@ func _build_map_tab() -> void:
 	brush_row.add_child(arch_opt)
 	body.add_child(brush_row)
 
+	if edit_brush == 14 or edit_brush == 15:
+		var ev_row := HBoxContainer.new()
+		ev_row.add_theme_constant_override("separation", 6)
+		var ev_t_edit := LineEdit.new()
+		ev_t_edit.text = edit_ev_title
+		ev_t_edit.placeholder_text = "イベント見出し"
+		ev_t_edit.custom_minimum_size = Vector2(140, 0)
+		ev_t_edit.text_changed.connect(func(t): edit_ev_title = t)
+		ev_row.add_child(ev_t_edit)
+		var ev_body_edit := LineEdit.new()
+		ev_body_edit.text = edit_ev_text
+		ev_body_edit.placeholder_text = "表示テキスト"
+		ev_body_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ev_body_edit.text_changed.connect(func(t): edit_ev_text = t)
+		ev_row.add_child(ev_body_edit)
+		if edit_brush == 15:
+			var ev_g_spin := SpinBox.new()
+			ev_g_spin.min_value = 0
+			ev_g_spin.max_value = 9999
+			ev_g_spin.step = 10
+			ev_g_spin.value = edit_ev_gold
+			ev_g_spin.prefix = "報酬:"
+			ev_g_spin.suffix = "G"
+			ev_g_spin.value_changed.connect(func(v): edit_ev_gold = int(v))
+			ev_row.add_child(ev_g_spin)
+		body.add_child(ev_row)
+
 	var grid_holder := Control.new()
 	grid_holder.custom_minimum_size = Vector2(640, 410)
 	grid_holder.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -470,7 +500,8 @@ func _build_map_tab() -> void:
 			edit_floor.events.append({
 				"event_id": "%s_lore_%d_%d" % [edit_floor.dungeon_id, p.x, p.y],
 				"pos": p, "kind": "dialogue", "once": false,
-				"title": "碑文", "text": "ここに刻まれた文字を読んだ。",
+				"title": edit_ev_title if edit_ev_title != "" else "碑文",
+				"text": edit_ev_text if edit_ev_text != "" else "ここに刻まれた文字を読んだ。",
 				"reward_gold": 0, "reward_items": {},
 			})
 		elif is_click and edit_brush == 15:
@@ -478,8 +509,9 @@ func _build_map_tab() -> void:
 			edit_floor.events.append({
 				"event_id": "%s_chest_%d_%d" % [edit_floor.dungeon_id, p.x, p.y],
 				"pos": p, "kind": "chest", "once": true,
-				"title": "宝箱", "text": "宝箱を見つけた！",
-				"reward_gold": 50, "reward_items": {"herb": 1},
+				"title": edit_ev_title if edit_ev_title != "" else "宝箱",
+				"text": edit_ev_text if edit_ev_text != "" else "宝箱を見つけた！",
+				"reward_gold": edit_ev_gold, "reward_items": {"herb": 1},
 			})
 		grid_holder.queue_redraw()
 	)

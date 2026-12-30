@@ -39,7 +39,7 @@ func _rebuild() -> void:
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.add_theme_font_size_override("font_size", 17)
 	header.add_child(title)
-	for pair in [["monsters", "モンスター図鑑"], ["items", "アイテム・素材図鑑"], ["stats", "王国統計"]]:
+	for pair in [["monsters", "モンスター図鑑"], ["items", "アイテム・素材図鑑"], ["stats", "王国統計"], ["achievements", "実績"]]:
 		var tk: String = String(pair[0])
 		var tb := Button.new()
 		tb.text = String(pair[1])
@@ -59,6 +59,8 @@ func _rebuild() -> void:
 		_build_monsters_tab()
 	elif current_tab == "items":
 		_build_items_tab()
+	elif current_tab == "achievements":
+		_build_achievements_tab()
 	else:
 		_build_stats_tab()
 
@@ -198,4 +200,30 @@ static func collect_stats(st: GameState) -> Dictionary:
 		"total_kills": st.total_kills,
 		"total_recruits": st.total_recruits,
 		"total_expeditions": st.total_expeditions,
+		"unlocked_achievements": st.unlocked_achievements.size(),
+		"total_achievements": GameCatalog.ACHIEVEMENTS.size(),
 	}
+
+func _build_achievements_tab() -> void:
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 6)
+	scroll.add_child(list)
+	body.add_child(scroll)
+
+	var done_cnt: int = 0
+	for ach in GameCatalog.ACHIEVEMENTS:
+		var aid: String = String(ach["id"])
+		var unlocked: bool = bool(state.unlocked_achievements.get(aid, false))
+		if unlocked:
+			done_cnt += 1
+		var lbl := Label.new()
+		lbl.text = "%s %s — %s" % ["★ 解除済" if unlocked else "☆ 未解除", String(ach["title"]), String(ach["desc"])]
+		lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.35) if unlocked else Color(0.68, 0.75, 0.85))
+		list.add_child(lbl)
+
+	var summary := Label.new()
+	summary.text = "実績達成率: %d / %d" % [done_cnt, GameCatalog.ACHIEVEMENTS.size()]
+	body.add_child(summary)

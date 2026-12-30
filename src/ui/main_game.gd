@@ -493,6 +493,7 @@ func _on_interact_or_stairs() -> void:
 			ev_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			modal_vbox.add_child(ev_lbl)
 			_refresh_hud()
+			_check_achievements()
 			return
 	if dungeon.is_in_kingdom():
 		if f.get_tile(kp) == 4:
@@ -552,8 +553,18 @@ func _do_action(action: Dictionary) -> void:
 	else:
 		renderer.skip_pending_events()
 	_refresh_hud()
+	_check_achievements()
 	if bool(res.get("king_dead", false)):
 		game_over_dialog.popup_centered()
+
+func _check_achievements() -> void:
+	var unlocked: Array = state.check_and_unlock_achievements()
+	if unlocked.is_empty():
+		return
+	for ach in unlocked:
+		_add_log("★ 実績解除: 「%s」 — %s" % [String(ach["title"]), String(ach["desc"])])
+	if audio != null:
+		audio.play_sfx("quest_complete")
 
 func _refresh_hud() -> void:
 	if selected_slot >= state.king.max_slots:
